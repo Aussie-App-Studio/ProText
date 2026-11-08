@@ -116,7 +116,7 @@ export const FEATURES: readonly FeatureDefinition[] = [
     id: 'undoSend',
     category: 'composer',
     label: 'Undo Send Safety Buffer',
-    description: 'A 3-second grace period with an "Undo" button before messages dispatch to catch accidental sends and typos.',
+    description: 'A customizable grace period with an "Undo" button before messages dispatch to catch accidental sends and typos.',
     shortcut: 'Esc / Ctrl+Z'
   },
   {
@@ -227,6 +227,9 @@ export const FEATURES: readonly FeatureDefinition[] = [
 const KEY = 'features';
 const KEY_INTRO = 'hasSeenSettingsIntro';
 const KEY_PILL_VISIBLE = 'mPlusPillVisible';
+export const KEY_UNDO_DELAY = 'undoSendDelaySeconds';
+export const DEFAULT_UNDO_DELAY = 3;
+export const UNDO_DELAY_PRESETS = [2, 3, 5, 10, 15, 30] as const;
 
 type Flags = Partial<Record<FeatureId, boolean>>;
 interface State {
@@ -237,6 +240,7 @@ interface State {
   settingsIntroOpen: boolean;
   hasSeenSettingsIntro: boolean;
   mPlusPillVisible: boolean;
+  undoSendDelay: number;
 }
 
 let state: State = {
@@ -246,7 +250,8 @@ let state: State = {
   fullSettingsOpen: false,
   settingsIntroOpen: false,
   hasSeenSettingsIntro: false,
-  mPlusPillVisible: true
+  mPlusPillVisible: true,
+  undoSendDelay: DEFAULT_UNDO_DELAY
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => { state = { ...state, ...patch }; listeners.forEach(l => l()); };
@@ -269,14 +274,17 @@ if (typeof window !== 'undefined') {
 Promise.all([
   getSetting<Flags>(KEY, {}),
   getSetting<boolean>(KEY_INTRO, false),
-  getSetting<boolean>(KEY_PILL_VISIBLE, true)
-]).then(([flags, hasSeenIntro, pillVisible]) => {
+  getSetting<boolean>(KEY_PILL_VISIBLE, true),
+  getSetting<number>(KEY_UNDO_DELAY, DEFAULT_UNDO_DELAY)
+]).then(([flags, hasSeenIntro, pillVisible, delaySec]) => {
   const isMpSettings = typeof window !== 'undefined' && window.location.pathname.includes('/settings/messages-plus');
+  const validDelay = typeof delaySec === 'number' && delaySec >= 1 && delaySec <= 60 ? delaySec : DEFAULT_UNDO_DELAY;
   set({
     loaded: true,
     flags: flags || {},
     hasSeenSettingsIntro: Boolean(hasSeenIntro),
     mPlusPillVisible: pillVisible !== false,
+    undoSendDelay: validDelay,
     fullSettingsOpen: isMpSettings
   });
 });
@@ -297,6 +305,12 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       if (changes[`setting_${KEY_INTRO}`]) {
         set({ hasSeenSettingsIntro: Boolean(changes[`setting_${KEY_INTRO}`].newValue) });
       }
+      if (changes[`setting_${KEY_UNDO_DELAY}`]) {
+        const next = changes[`setting_${KEY_UNDO_DELAY}`].newValue;
+        if (typeof next === 'number' && next >= 1 && next <= 60) {
+          set({ undoSendDelay: next });
+        }
+      }
     }
   });
 }
@@ -312,6 +326,17 @@ export function setFeature(id: FeatureId, on: boolean) {
   const flags = { ...state.flags, [id]: on };
   set({ flags });
   setSetting(KEY, flags);
+}
+
+/** Configured delay in seconds for the Undo Send buffer before sending */
+export function useUndoSendDelay(): number {
+  return useStore().undoSendDelay ?? DEFAULT_UNDO_DELAY;
+}
+
+export async function setUndoSendDelay(seconds: number) {
+  const val = Math.max(1, Math.min(60, Math.round(seconds)));
+  set({ undoSendDelay: val });
+  await setSetting(KEY_UNDO_DELAY, val);
 }
 
 export const openSettings = () => set({ settingsOpen: true, settingsIntroOpen: false, fullSettingsOpen: false });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SEL } from '../selectors';
-import { useFeature } from '../settings/store';
+import { useFeature, useUndoSendDelay } from '../settings/store';
 import { insertIntoComposer } from './QuickEmojiBar';
 import { isSlashPopupOpen } from './SlashCommands';
 import { trustedClick } from '../trustedClick';
@@ -293,19 +293,26 @@ export function dispatchNativeMessage(
   setTimeout(attemptSend, 100);
 }
 
-interface PendingBufferedMessage {
+export interface PendingBufferedMessage {
+  id: string;
   text: string;
   conversationId: string;
   contactName: string;
+  createdAt: number;
   pausedForSwitch?: boolean;
 }
 
 export function UndoSendBuffer() {
   const enabled = useFeature('undoSend');
-  const [pending, setPending] = useState<PendingBufferedMessage | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState<number>(3);
+  const defaultDelay = useUndoSendDelay();
+  const [queue, setQueue] = useState<PendingBufferedMessage[]>([]);
+  const [secondsLeft, setSecondsLeft] = useState<number>(defaultDelay);
 
-  const pendingRef = useRef<PendingBufferedMessage | null>(null);
+  const defaultDelayRef = useRef(defaultDelay);
+  defaultDelayRef.current = defaultDelay;
+
+  const queueRef = useRef<PendingBufferedMessage[]>([]);
+  const isDrainingRef = useRef<boolean>(false);
   const timerRef = useRef<any>(null);
   const intervalRef = useRef<any>(null);
 
@@ -316,11 +323,16 @@ export function UndoSendBuffer() {
     intervalRef.current = null;
   };
 
-  const cancelAndRestore = async () => {
-    clearTimers();
-    const item = pendingRef.current;
-    pendingRef.current = null;
-    setPending(null);
+  const cancelLastAndRestore = async () => {
+    if (queueRef.current.length === 0) return;
+
+    const item = queueRef.current.pop();
+    setQueue([...queueRef.current]);
+
+    if (queueRef.current.length === 0) {
+      clearTimers();
+    }
+
     if (!item) return;
 
     // If the user switched conversations before hitting Undo, switch back to the original conversation
@@ -331,99 +343,150 @@ export function UndoSendBuffer() {
     insertIntoComposer(item.text);
   };
 
-  const dispatchNow = async () => {
+  const cancelAllAndRestore = async () => {
     clearTimers();
-    const item = pendingRef.current;
-    if (!item) return;
+    if (queueRef.current.length === 0) return;
 
-    const currentConvId = getActiveConversationIdFromUrl();
-    const switchedChats = Boolean(item.conversationId && currentConvId !== item.conversationId);
-    const savedOtherDraft = switchedChats ? readCurrentComposerText() : '';
+    const items = [...queueRef.current];
+    queueRef.current = [];
+    setQueue([]);
 
-    // If user switched to another conversation during the 3-second buffer,
-    // navigate back to the original recipient's conversation before dispatching!
-    if (switchedChats) {
-      if (savedOtherDraft) {
-        clearNativeComposer();
-      }
-      const navigated = await navigateToConversation(item.conversationId, item.contactName);
-      if (!navigated || getActiveConversationIdFromUrl() !== item.conversationId) {
-        // Could not automatically switch back: hold the message safely instead of sending to the wrong person
-        const held: PendingBufferedMessage = { ...item, pausedForSwitch: true };
-        pendingRef.current = held;
-        setPending(held);
-        return;
-      }
+    const lastItem = items[items.length - 1];
+    if (lastItem?.conversationId && getActiveConversationIdFromUrl() !== lastItem.conversationId) {
+      await navigateToConversation(lastItem.conversationId, lastItem.contactName);
     }
 
-    pendingRef.current = null;
-    setPending(null);
+    const combinedText = items.map(i => i.text).join('\n');
+    insertIntoComposer(combinedText);
+  };
 
-    dispatchNativeMessage(
-      item.text,
-      async (success) => {
+  const drainQueue = async (_immediate = false) => {
+    clearTimers();
+    if (isDrainingRef.current) return;
+    isDrainingRef.current = true;
+
+    try {
+      while (queueRef.current.length > 0) {
+        // If a new message arrived and restarted the timer while dispatch was in flight, pause draining
+        if (timerRef.current) {
+          break;
+        }
+
+        const item = queueRef.current[0];
+        if (!item) break;
+
+        const currentConvId = getActiveConversationIdFromUrl();
+        const switchedChats = Boolean(item.conversationId && currentConvId !== item.conversationId);
+        const savedOtherDraft = readCurrentComposerText();
+
+        // If user switched to another conversation during the buffer,
+        // navigate back to the original recipient's conversation before dispatching!
+        if (switchedChats) {
+          if (savedOtherDraft) {
+            clearNativeComposer();
+          }
+          const navigated = await navigateToConversation(item.conversationId, item.contactName);
+          if (!navigated || getActiveConversationIdFromUrl() !== item.conversationId) {
+            // Could not automatically switch back: hold the message safely instead of sending to the wrong person
+            item.pausedForSwitch = true;
+            setQueue([...queueRef.current]);
+            return;
+          }
+        } else if (savedOtherDraft) {
+          clearNativeComposer();
+        }
+
+        const success = await new Promise<boolean>(resolve => {
+          dispatchNativeMessage(
+            item.text,
+            ok => resolve(ok),
+            item.conversationId
+          );
+        });
+
         if (!success && getActiveConversationIdFromUrl() !== item.conversationId) {
           // Safety fallback: hold message if conversation switched mid-dispatch
-          const held: PendingBufferedMessage = { ...item, pausedForSwitch: true };
-          pendingRef.current = held;
-          setPending(held);
+          item.pausedForSwitch = true;
+          setQueue([...queueRef.current]);
           return;
         }
 
+        // Successfully dispatched: remove from queue
+        queueRef.current.shift();
+        setQueue([...queueRef.current]);
+
         // If user was viewing another conversation, smoothly return them to it and restore any draft
         if (switchedChats && currentConvId && currentConvId !== item.conversationId) {
-          const returned = await navigateToConversation(currentConvId);
-          if (returned && savedOtherDraft) {
-            insertIntoComposer(savedOtherDraft);
+          const nextItem = queueRef.current[0];
+          if (!nextItem || nextItem.conversationId !== item.conversationId) {
+            const returned = await navigateToConversation(currentConvId);
+            if (returned && savedOtherDraft) {
+              insertIntoComposer(savedOtherDraft);
+            }
           }
+        } else if (savedOtherDraft && queueRef.current.length === 0) {
+          insertIntoComposer(savedOtherDraft);
         }
-      },
-      item.conversationId
-    );
+
+        // Brief 150ms pause between sequential messages so Google Messages updates DOM cleanly
+        if (queueRef.current.length > 0) {
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
+    } finally {
+      isDrainingRef.current = false;
+      if (queueRef.current.length === 0) {
+        clearTimers();
+      }
+    }
   };
 
   // Intercept Enter key, Send button click, and mid-dispatch sidebar navigation
   useEffect(() => {
     if (!enabled) {
       clearTimers();
-      pendingRef.current = null;
-      setPending(null);
+      queueRef.current = [];
+      setQueue([]);
       return;
     }
 
     const startBuffer = (text: string) => {
-      clearTimers();
       const conversationId = getActiveConversationIdFromUrl();
       const contactName = getActiveHeaderContactName();
 
       const nextItem: PendingBufferedMessage = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         text,
         conversationId,
-        contactName
+        contactName,
+        createdAt: Date.now()
       };
 
-      pendingRef.current = nextItem;
-      setPending(nextItem);
-      setSecondsLeft(3);
+      queueRef.current.push(nextItem);
+      setQueue([...queueRef.current]);
 
-      // Clear composer text immediately
+      // Clear composer text immediately so user can freely type their next message
       clearNativeComposer();
 
-      // Interval countdown
+      // Reset timers for the batch with configured delay duration
+      clearTimers();
+      const delay = defaultDelayRef.current;
+      setSecondsLeft(delay);
+
       intervalRef.current = setInterval(() => {
         setSecondsLeft(sec => {
           if (sec <= 1) {
-            clearInterval(intervalRef.current);
+            if (intervalRef.current) clearInterval(intervalRef.current);
+            intervalRef.current = null;
             return 0;
           }
           return sec - 1;
         });
       }, 1000);
 
-      // Final dispatch timeout after 3 seconds
       timerRef.current = setTimeout(() => {
-        void dispatchNow();
-      }, 3000);
+        void drainQueue();
+      }, delay * 1000);
     };
 
     const handleKeyDownCapture = (e: KeyboardEvent) => {
@@ -446,9 +509,10 @@ export function UndoSendBuffer() {
 
           startBuffer(text);
         }
-      } else if (pendingRef.current && (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'z'))) {
+      } else if (queueRef.current.length > 0 && (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'z'))) {
         e.preventDefault();
-        void cancelAndRestore();
+        e.stopPropagation();
+        void cancelLastAndRestore();
       }
     };
 
@@ -499,7 +563,11 @@ export function UndoSendBuffer() {
     };
   }, [enabled]);
 
-  if (!enabled || !pending) return null;
+  if (!enabled || queue.length === 0) return null;
+
+  const isPaused = queue.some(q => q.pausedForSwitch);
+  const allSameContact = queue.every(q => q.contactName === queue[0].contactName);
+  const contactLabel = allSameContact ? queue[0].contactName : `${queue.length} contacts`;
 
   return (
     <div
@@ -511,17 +579,21 @@ export function UndoSendBuffer() {
           data-testid="undo-send-countdown"
           className="flex h-6 w-6 items-center justify-center rounded-full bg-[#a8c7fa]/20 border border-[#a8c7fa]/50 font-mono text-xs font-bold text-[#a8c7fa]"
         >
-          {pending.pausedForSwitch ? '!' : secondsLeft}
+          {isPaused ? '!' : secondsLeft}
         </div>
         <div>
           <span className="font-medium text-[#e8eaed]">
-            {pending.pausedForSwitch
-              ? `Held message for ${pending.contactName}`
-              : `Sending to ${pending.contactName}...`}
+            {isPaused
+              ? `Held message for ${contactLabel}`
+              : queue.length > 1
+              ? `Sending ${queue.length} messages to ${contactLabel}...`
+              : `Sending to ${contactLabel}...`}
           </span>
           <p className="text-[10px] text-[#9aa0a6]">
-            {pending.pausedForSwitch
+            {isPaused
               ? 'Switched chats — click Send Now to jump back & deliver'
+              : queue.length > 1
+              ? 'Press Esc to undo latest, or click Undo all'
               : 'Press Esc or Ctrl+Z to undo'}
           </p>
         </div>
@@ -531,20 +603,33 @@ export function UndoSendBuffer() {
         <button
           type="button"
           data-testid="undo-send-cancel-btn"
-          onClick={() => void cancelAndRestore()}
+          onClick={() => void cancelLastAndRestore()}
           className="cursor-pointer rounded-full bg-[#a8c7fa] hover:bg-[#d2e3fc] text-[#062e6f] font-semibold px-3.5 py-1 transition-colors"
+          title={queue.length > 1 ? 'Undo latest message' : 'Undo message'}
         >
           Undo
         </button>
 
+        {queue.length > 1 && (
+          <button
+            type="button"
+            data-testid="undo-send-cancel-all-btn"
+            onClick={() => void cancelAllAndRestore()}
+            className="cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium text-[#f28b82] hover:bg-white/[0.08] hover:text-[#f6aea9] transition-colors"
+            title="Cancel all pending messages"
+          >
+            Undo all
+          </button>
+        )}
+
         <button
           type="button"
           data-testid="undo-send-now-btn"
-          onClick={() => void dispatchNow()}
+          onClick={() => void drainQueue(true)}
           className="cursor-pointer flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#dadce0] hover:bg-white/[0.08] hover:text-white transition-colors"
-          title={`Send immediately to ${pending.contactName}`}
+          title={queue.length > 1 ? `Send all ${queue.length} messages immediately` : `Send immediately to ${contactLabel}`}
         >
-          <span>Send now</span>
+          <span>{queue.length > 1 ? 'Send all now' : 'Send now'}</span>
           <SendIcon size={12} />
         </button>
       </div>

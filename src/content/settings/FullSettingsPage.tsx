@@ -8,6 +8,9 @@ import {
   setFeature,
   setMPlusPillVisible,
   useStore,
+  useUndoSendDelay,
+  setUndoSendDelay,
+  UNDO_DELAY_PRESETS,
   PROTEXT_FEEDBACK_URL
 } from './store';
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
@@ -51,6 +54,7 @@ function MaterialToggle({
 
 export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { fullSettingsOpen, flags, mPlusPillVisible } = useStore();
+  const undoSendDelay = useUndoSendDelay();
   const { currentTheme, effectiveMode, selectTheme, customThemes, saveCustom, deleteCustom } = useThemeEngine();
   const { emojis, mode } = useQuickEmojis();
 
@@ -647,34 +651,71 @@ export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = 
                   return (
                     <li
                       key={f.id}
-                      className={`flex items-center justify-between gap-4 p-4 sm:px-5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]`}
+                      className={`p-4 sm:px-5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]`}
                     >
-                      <div className="flex-1 pr-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="h-2 w-2 rounded-full shrink-0"
-                            style={{ backgroundColor: isChecked ? cat.accentColor : 'rgba(128,128,128,0.4)' }}
-                          />
-                          <span className={`text-sm font-medium ${isLight ? 'text-gray-900' : 'text-white'}`}>
-                            {f.label}
-                          </span>
-                          {f.shortcut && (
-                            <span className="rounded-md bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-mono font-medium text-gray-500 dark:text-gray-300">
-                              {f.shortcut}
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex-1 pr-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: isChecked ? cat.accentColor : 'rgba(128,128,128,0.4)' }}
+                            />
+                            <span className={`text-sm font-medium ${isLight ? 'text-gray-900' : 'text-white'}`}>
+                              {f.label}
                             </span>
-                          )}
+                            {f.shortcut && (
+                              <span className="rounded-md bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-mono font-medium text-gray-500 dark:text-gray-300">
+                                {f.shortcut}
+                              </span>
+                            )}
+                          </div>
+                          <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
+                            {f.description}
+                          </p>
                         </div>
-                        <p className={`text-xs mt-1 leading-relaxed ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
-                          {f.description}
-                        </p>
+
+                        <MaterialToggle
+                          label={f.label}
+                          checked={isChecked}
+                          accentColor={cat.accentColor}
+                          onChange={v => setFeature(f.id, v)}
+                        />
                       </div>
 
-                      <MaterialToggle
-                        label={f.label}
-                        checked={isChecked}
-                        accentColor={cat.accentColor}
-                        onChange={v => setFeature(f.id, v)}
-                      />
+                      {f.id === 'undoSend' && isChecked && (
+                        <div
+                          className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2.5 ${
+                            isLight ? 'border-gray-100' : 'border-white/5'
+                          }`}
+                        >
+                          <div>
+                            <span className={`text-xs font-semibold block ${isLight ? 'text-gray-800' : 'text-gray-200'}`}>
+                              Default Delay Time
+                            </span>
+                            <span className={`text-[11px] ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
+                              How long messages pause in the Undo Send buffer before delivering
+                            </span>
+                          </div>
+                          <div className="inline-flex items-center gap-1.5 rounded-lg border p-1 text-xs border-inherit bg-black/5 dark:bg-white/5">
+                            {UNDO_DELAY_PRESETS.map(sec => (
+                              <button
+                                key={sec}
+                                type="button"
+                                onClick={() => void setUndoSendDelay(sec)}
+                                className={`cursor-pointer rounded-md px-3 py-1 font-semibold text-xs transition-all ${
+                                  undoSendDelay === sec
+                                    ? 'bg-blue-600 text-white shadow-xs'
+                                    : isLight
+                                    ? 'text-gray-700 hover:bg-black/5'
+                                    : 'text-gray-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {sec}s
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}

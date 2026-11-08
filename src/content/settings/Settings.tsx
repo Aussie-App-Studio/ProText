@@ -15,6 +15,9 @@ import {
   setMPlusPillVisible,
   setFeature,
   useStore,
+  useUndoSendDelay,
+  setUndoSendDelay,
+  UNDO_DELAY_PRESETS,
   PROTEXT_FEEDBACK_URL
 } from './store';
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
@@ -263,6 +266,7 @@ function Toggle({
 /** Modal rendered in the extension's own root (fixed overlay, above Google's UI). */
 export function SettingsModal() {
   const { settingsOpen, flags, mPlusPillVisible } = useStore();
+  const undoSendDelay = useUndoSendDelay();
   const { currentTheme, customThemes, effectiveMode, selectTheme, saveCustom, deleteCustom } = useThemeEngine();
   const isLight = effectiveMode === 'light';
   const { emojis, mode } = useQuickEmojis();
@@ -750,32 +754,60 @@ export function SettingsModal() {
                         {catFeatures.map(f => {
                           const isChecked = flags[f.id] ?? true;
                           return (
-                            <li key={f.id} className="flex items-center justify-between gap-3 p-3 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015]">
-                              <div className="flex-1 pr-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className="h-1.5 w-1.5 rounded-full shrink-0"
-                                    style={{ backgroundColor: isChecked ? cat.accentColor : 'rgba(128,128,128,0.4)' }}
-                                  />
-                                  <div className={`text-xs font-medium ${isLight ? 'text-gray-900' : 'text-white'}`}>
-                                    {f.label}
+                            <li key={f.id} className="p-3 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015]">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex-1 pr-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className="h-1.5 w-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: isChecked ? cat.accentColor : 'rgba(128,128,128,0.4)' }}
+                                    />
+                                    <div className={`text-xs font-medium ${isLight ? 'text-gray-900' : 'text-white'}`}>
+                                      {f.label}
+                                    </div>
+                                    {f.shortcut && (
+                                      <span className="rounded bg-black/5 dark:bg-white/10 px-1 py-0.2 text-[9px] font-mono text-gray-500 dark:text-gray-400">
+                                        {f.shortcut}
+                                      </span>
+                                    )}
                                   </div>
-                                  {f.shortcut && (
-                                    <span className="rounded bg-black/5 dark:bg-white/10 px-1 py-0.2 text-[9px] font-mono text-gray-500 dark:text-gray-400">
-                                      {f.shortcut}
-                                    </span>
-                                  )}
+                                  <div className={`text-[11px] mt-0.5 leading-snug ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
+                                    {f.description}
+                                  </div>
                                 </div>
-                                <div className={`text-[11px] mt-0.5 leading-snug ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
-                                  {f.description}
-                                </div>
+                                <Toggle
+                                  label={f.label}
+                                  on={isChecked}
+                                  accentColor={cat.accentColor}
+                                  onChange={v => setFeature(f.id, v)}
+                                />
                               </div>
-                              <Toggle
-                                label={f.label}
-                                on={isChecked}
-                                accentColor={cat.accentColor}
-                                onChange={v => setFeature(f.id, v)}
-                              />
+
+                              {f.id === 'undoSend' && isChecked && (
+                                <div className="mt-2.5 pt-2 border-t border-inherit flex flex-wrap items-center justify-between gap-2">
+                                  <span className={`text-[11px] font-medium ${isLight ? 'text-gray-600' : 'text-gray-300'}`}>
+                                    Default delay:
+                                  </span>
+                                  <div className="inline-flex items-center gap-1 rounded-md border p-0.5 text-xs border-inherit bg-black/5 dark:bg-white/5">
+                                    {UNDO_DELAY_PRESETS.map(sec => (
+                                      <button
+                                        key={sec}
+                                        type="button"
+                                        onClick={() => void setUndoSendDelay(sec)}
+                                        className={`cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold transition-all ${
+                                          undoSendDelay === sec
+                                            ? 'bg-blue-600 text-white shadow-xs'
+                                            : isLight
+                                            ? 'text-gray-700 hover:bg-black/5'
+                                            : 'text-gray-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {sec}s
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </li>
                           );
                         })}
