@@ -20,16 +20,24 @@ function notifyFollowUps() {
   followUpListeners.forEach(l => l());
 }
 
+let followUpsLoadRequested = false;
+
 export async function reloadFollowUps() {
+  followUpsLoadRequested = true;
   followUpsCache = await getFollowUps();
   followUpsLoaded = true;
   notifyFollowUps();
   return followUpsCache;
 }
 
-reloadFollowUps();
+function ensureFollowUpsLoaded() {
+  if (!followUpsLoadRequested) {
+    void reloadFollowUps();
+  }
+}
 
 const subscribeFollowUps = (cb: () => void) => {
+  ensureFollowUpsLoaded();
   followUpListeners.add(cb);
   return () => followUpListeners.delete(cb);
 };
@@ -42,10 +50,7 @@ export function useFollowUps() {
 
 const PRESET_TIMEFRAMES = ['Today', 'Tomorrow', 'In 2 Days', 'This Sunday', 'Next Week'];
 
-/** Header action button in conversation toolbar */
-export function HeaderFollowUpButton() {
-  const enabled = useFeature('crmNotes');
-  const conversationId = useActiveConversationId();
+function HeaderFollowUpButtonInner({ conversationId }: { conversationId: string }) {
   const { followUps, reload } = useFollowUps();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [noteText, setNoteText] = useState('');
@@ -53,7 +58,7 @@ export function HeaderFollowUpButton() {
   const themeMode = useThemeMode();
   const isLight = themeMode === 'light';
 
-  const activeFollowUp = conversationId ? followUps[conversationId] : undefined;
+  const activeFollowUp = followUps[conversationId];
   const isFlagged = !!activeFollowUp?.flagged;
 
   useEffect(() => {
@@ -76,8 +81,6 @@ export function HeaderFollowUpButton() {
     document.addEventListener('mousedown', onMouseDown);
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [popoverOpen]);
-
-  if (!enabled || !conversationId) return null;
 
   const handleAddTag = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -277,6 +280,14 @@ export function HeaderFollowUpButton() {
   );
 }
 
+/** Header action button in conversation toolbar */
+export function HeaderFollowUpButton() {
+  const enabled = useFeature('crmNotes');
+  const conversationId = useActiveConversationId();
+  if (!enabled || !conversationId) return null;
+  return <HeaderFollowUpButtonInner conversationId={conversationId} />;
+}
+
 const BADGE_STYLE_ID = 'mp-followup-badge-css';
 
 function ensureBadgeStyle() {
@@ -297,6 +308,15 @@ function ensureBadgeStyle() {
       transition: all 0.15s ease;
       vertical-align: middle;
       line-height: 1.4;
+    }
+    .mp-followup-badge .mp-followup-done {
+      display: none;
+    }
+    .mp-followup-badge:hover .mp-followup-label {
+      display: none;
+    }
+    .mp-followup-badge:hover .mp-followup-done {
+      display: inline;
     }
     body.mp-theme-dark .mp-followup-badge {
       color: #a8c7fa;
@@ -350,16 +370,17 @@ function SidebarFollowUpEnhancer() {
               const badge = document.createElement('button');
               badge.type = 'button';
               badge.className = 'mp-followup-badge';
-              badge.textContent = '🚩 Follow-up';
               badge.title = titleText;
 
-              badge.addEventListener('mouseenter', () => {
-                badge.textContent = '✓ Done';
-              });
+              const labelSpan = document.createElement('span');
+              labelSpan.className = 'mp-followup-label';
+              labelSpan.textContent = '🚩 Follow-up';
 
-              badge.addEventListener('mouseleave', () => {
-                badge.textContent = '🚩 Follow-up';
-              });
+              const doneSpan = document.createElement('span');
+              doneSpan.className = 'mp-followup-done';
+              doneSpan.textContent = '✓ Done';
+
+              badge.append(labelSpan, doneSpan);
 
               badge.addEventListener('click', async (e) => {
                 e.preventDefault();

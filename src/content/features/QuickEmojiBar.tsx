@@ -37,7 +37,23 @@ function notify() {
   listeners.forEach(l => l());
 }
 
+let emojiLoadRequested = false;
+
+function ensureEmojiSettingsLoaded() {
+  if (emojiLoadRequested) return;
+  emojiLoadRequested = true;
+  void Promise.all([
+    getSetting<string[]>(KEY_EMOJIS, DEFAULT_EMOJIS),
+    getSetting<QuickEmojiMode>(KEY_MODE, 'typing')
+  ]).then(([savedEmojis, savedMode]) => {
+    cachedEmojis = Array.isArray(savedEmojis) && savedEmojis.length === 5 ? savedEmojis : DEFAULT_EMOJIS;
+    cachedMode = savedMode || 'typing';
+    notify();
+  });
+}
+
 const subscribe = (cb: () => void) => {
+  ensureEmojiSettingsLoaded();
   listeners.add(cb);
   return () => listeners.delete(cb);
 };
@@ -48,26 +64,18 @@ export function useQuickEmojis() {
 }
 
 export async function updateQuickEmojis(emojis: string[]) {
+  emojiLoadRequested = true;
   cachedEmojis = emojis;
   await setSetting(KEY_EMOJIS, emojis);
   notify();
 }
 
 export async function updateQuickEmojiMode(mode: QuickEmojiMode) {
+  emojiLoadRequested = true;
   cachedMode = mode;
   await setSetting(KEY_MODE, mode);
   notify();
 }
-
-// Initial loader from IndexedDB
-Promise.all([
-  getSetting<string[]>(KEY_EMOJIS, DEFAULT_EMOJIS),
-  getSetting<QuickEmojiMode>(KEY_MODE, 'typing')
-]).then(([savedEmojis, savedMode]) => {
-  cachedEmojis = Array.isArray(savedEmojis) && savedEmojis.length === 5 ? savedEmojis : DEFAULT_EMOJIS;
-  cachedMode = savedMode || 'typing';
-  notify();
-});
 
 const firstGrapheme = (s: string) => {
   const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -119,25 +127,42 @@ export function insertIntoComposer(text: string) {
 }
 
 /** Hook to detect if the user is focused on or typing in Google Messages composer */
-function useComposerActive() {
+function useComposerActive(shouldTrack: boolean) {
   const [active, setActive] = useState(false);
+  const activeRef = useRef(false);
   const ed = useAnchor(SEL.editable) as HTMLElement | null;
 
   useEffect(() => {
+    if (!shouldTrack) {
+      activeRef.current = false;
+      setActive(false);
+      return;
+    }
+
     let timer: number | null = null;
+    const updateActive = (next: boolean) => {
+      if (activeRef.current !== next) {
+        activeRef.current = next;
+        setActive(next);
+      }
+    };
+
     const check = () => {
       if (!ed) {
-        setActive(false);
+        updateActive(false);
         return;
       }
       const isFocused = document.activeElement === ed || ed.contains(document.activeElement);
       const hasText = (ed.textContent || '').trim().length > 0;
-      setActive(isFocused || hasText);
+      updateActive(isFocused || hasText);
     };
 
     const onFocusIn = () => {
-      if (timer) window.clearTimeout(timer);
-      check();
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      updateActive(true);
     };
 
     const onFocusOut = () => {
@@ -145,23 +170,32 @@ function useComposerActive() {
       timer = window.setTimeout(check, 250);
     };
 
-    const onInput = () => check();
+    const onInput = () => {
+      if (!ed) return;
+      const isFocused = document.activeElement === ed || ed.contains(document.activeElement);
+      if (activeRef.current && isFocused) return;
+      check();
+    };
 
-    document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('focusout', onFocusOut);
-    document.addEventListener('input', onInput);
+    if (ed) {
+      ed.addEventListener('focusin', onFocusIn);
+      ed.addEventListener('focusout', onFocusOut);
+      ed.addEventListener('input', onInput);
+    }
     window.addEventListener('popstate', check);
 
     check();
 
     return () => {
       if (timer) window.clearTimeout(timer);
-      document.removeEventListener('focusin', onFocusIn);
-      document.removeEventListener('focusout', onFocusOut);
-      document.removeEventListener('input', onInput);
+      if (ed) {
+        ed.removeEventListener('focusin', onFocusIn);
+        ed.removeEventListener('focusout', onFocusOut);
+        ed.removeEventListener('input', onInput);
+      }
       window.removeEventListener('popstate', check);
     };
-  }, [ed]);
+  }, [ed, shouldTrack]);
 
   return active;
 }
@@ -361,7 +395,7 @@ function Bar() {
   const emojiEnabled = useFeature('emojiBar');
   const scheduleEnabled = useFeature('scheduleSend');
   const { emojis, mode } = useQuickEmojis();
-  const composerActive = useComposerActive();
+  const composerActive = useComposerActive(emojiEnabled && mode === 'typing');
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [hovered, setHovered] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
@@ -450,13 +484,7 @@ function Bar() {
   );
 }
 
-export function QuickEmojiBar() {
-  const emojiEnabled = useFeature('emojiBar');
-  const scheduleEnabled = useFeature('scheduleSend');
-  const slashEnabled = useFeature('slashCommands');
-
-  if (!emojiEnabled && !scheduleEnabled && !slashEnabled) return null;
-
+function QuickEmojiSlotMount() {
   return (
     <Slot
       anchor={SEL.composeContainer}
@@ -467,4 +495,19 @@ export function QuickEmojiBar() {
       <Bar />
     </Slot>
   );
+}
+
+function QuickEmojiBarEnabled({ scheduleEnabled }: { scheduleEnabled: boolean }) {
+  const { mode } = useQuickEmojis();
+  if (mode === 'never' && !scheduleEnabled) return null;
+  return <QuickEmojiSlotMount />;
+}
+
+export function QuickEmojiBar() {
+  const emojiEnabled = useFeature('emojiBar');
+  const scheduleEnabled = useFeature('scheduleSend');
+
+  if (!emojiEnabled && !scheduleEnabled) return null;
+  if (emojiEnabled) return <QuickEmojiBarEnabled scheduleEnabled={scheduleEnabled} />;
+  return <QuickEmojiSlotMount />;
 }

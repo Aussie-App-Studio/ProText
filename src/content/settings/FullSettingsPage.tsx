@@ -7,6 +7,8 @@ import {
   closeFullSettings,
   setFeature,
   setMPlusPillVisible,
+  useFullSettingsOpen,
+  useMPlusPillVisible,
   useStore,
   useUndoSendDelay,
   setUndoSendDelay,
@@ -16,7 +18,7 @@ import {
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
 import { ThemeBuilder } from './ThemeBuilder';
 import { useQuickEmojis, EmojiCustomizer } from '../features/QuickEmojiBar';
-import { exportAllData, importAllData, getAllStoredContacts, type MessagesPlusBackup } from '../db';
+import { exportBackupFile, exportGoogleContactsCsv, importBackupFile } from './backupHelpers';
 
 /** Material Design 3 Slide Toggle with custom category accent color */
 function MaterialToggle({
@@ -52,8 +54,9 @@ function MaterialToggle({
   );
 }
 
-export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = {}) {
-  const { fullSettingsOpen, flags, mPlusPillVisible } = useStore();
+function FullSettingsPageInner({ embedded = false }: { embedded?: boolean }) {
+  const { flags } = useStore();
+  const mPlusPillVisible = useMPlusPillVisible();
   const undoSendDelay = useUndoSendDelay();
   const { currentTheme, effectiveMode, selectTheme, customThemes, saveCustom, deleteCustom } = useThemeEngine();
   const { emojis, mode } = useQuickEmojis();
@@ -71,7 +74,7 @@ export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = 
 
   // Handle Escape key to close
   useEffect(() => {
-    if (embedded || !fullSettingsOpen) return;
+    if (embedded) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -81,7 +84,7 @@ export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [embedded, fullSettingsOpen]);
+  }, [embedded]);
 
   // Filter features based on search and tab
   const filteredFeatures = useMemo(() => {
@@ -104,82 +107,17 @@ export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = 
     return map;
   }, [filteredFeatures]);
 
-  // Backup Export
-  const handleExportBackup = async () => {
-    try {
-      const backup = await exportAllData();
-      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `messages-plus-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setBackupStatus('✓ Backup downloaded successfully!');
-      setTimeout(() => setBackupStatus(null), 4000);
-    } catch (err: any) {
-      alert(`Export failed: ${err.message}`);
-    }
-  };
+  const handleExportBackup = () =>
+    exportBackupFile(setBackupStatus, '✓ Backup downloaded successfully!');
 
-  // Backup Import
-  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const backup = JSON.parse(text) as MessagesPlusBackup;
-      if (!backup.version || !backup.exportedAt) {
-        throw new Error('Invalid backup file format');
-      }
-      await importAllData(backup);
-      setBackupStatus(`✓ Restored backup from ${new Date(backup.exportedAt).toLocaleDateString()}! Reloading...`);
-      setTimeout(() => location.reload(), 1200);
-    } catch (err: any) {
-      alert(`Import failed: ${err.message}`);
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) =>
+    importBackupFile(e, fileInputRef, setBackupStatus, { confirmPrompt: false, reloadDelayMs: 1200 });
 
-  // Google Contacts CSV Export
-  const handleExportGoogleContactsCSV = async () => {
-    try {
-      const contactsMap = await getAllStoredContacts();
-      const list = Object.values(contactsMap || {});
-      if (list.length === 0) {
-        alert('No synced contacts found yet. Browse a few conversations or start a chat first!');
-        return;
-      }
-
-      const csvLines = [
-        'Given Name,Family Name,Name,Phone 1 - Type,Phone 1 - Value,E-mail 1 - Type,E-mail 1 - Value'
-      ];
-      for (const c of list) {
-        const first = (c.firstName || c.name.split(/\s+/)[0] || '').replace(/"/g, '""');
-        const last = (c.lastName || c.name.split(/\s+/).slice(1).join(' ') || '').replace(/"/g, '""');
-        const full = (c.name || '').replace(/"/g, '""');
-        const phone = (c.phone || '').replace(/"/g, '""');
-        const email = (c.email || '').replace(/"/g, '""');
-        csvLines.push(`"${first}","${last}","${full}","Mobile","${phone}","Home","${email}"`);
-      }
-
-      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `google-contacts-import-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-
-      setBackupStatus(`✓ Exported ${list.length} contacts for Google Contacts!`);
-      setTimeout(() => setBackupStatus(null), 4000);
-    } catch (err: any) {
-      alert(`Export failed: ${err.message}`);
-    }
-  };
-
-  if (!embedded && !fullSettingsOpen) return null;
+  const handleExportGoogleContactsCSV = () =>
+    exportGoogleContactsCsv(
+      setBackupStatus,
+      'No synced contacts found yet. Browse a few conversations or start a chat first!'
+    );
 
   return (
     <div
@@ -834,4 +772,10 @@ export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = 
       </main>
     </div>
   );
+}
+
+export function FullSettingsPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const fullSettingsOpen = useFullSettingsOpen();
+  if (!embedded && !fullSettingsOpen) return null;
+  return <FullSettingsPageInner embedded={embedded} />;
 }

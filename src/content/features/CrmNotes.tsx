@@ -9,29 +9,43 @@ import { useThemeMode } from './ThemeEngine';
 
 export { useActiveConversationId };
 
-// Reactive note cache and sync
+// Reactive note cache and sync (LRU-capped to keep memory bounded across long sessions)
+const MAX_NOTES_CACHE = 200;
 const noteListeners = new Set<() => void>();
-const notesCache: Record<string, string> = {};
+const notesCache = new Map<string, string>();
+
+function setCachedNote(convId: string, text: string) {
+  if (notesCache.has(convId)) {
+    notesCache.delete(convId);
+  } else if (notesCache.size >= MAX_NOTES_CACHE) {
+    const oldestKey = notesCache.keys().next().value;
+    if (oldestKey !== undefined) notesCache.delete(oldestKey);
+  }
+  notesCache.set(convId, text);
+}
 
 export function useContactNote(convId: string | null) {
-  const [note, setNote] = useState<string>(() => (convId ? notesCache[convId] || '' : ''));
+  const [note, setNote] = useState<string>(() => (convId ? notesCache.get(convId) || '' : ''));
 
   useEffect(() => {
     if (!convId) {
       setNote('');
       return;
     }
-    if (notesCache[convId] !== undefined) {
-      setNote(notesCache[convId]);
+    const cached = notesCache.get(convId);
+    if (cached !== undefined) {
+      setCachedNote(convId, cached);
+      setNote(cached);
     } else {
       getNote(convId).then(n => {
-        notesCache[convId] = n || '';
-        setNote(n || '');
+        const val = n || '';
+        setCachedNote(convId, val);
+        setNote(val);
       });
     }
 
     const onUpdate = () => {
-      setNote(notesCache[convId] || '');
+      setNote(notesCache.get(convId) || '');
     };
     noteListeners.add(onUpdate);
     return () => {
@@ -41,7 +55,7 @@ export function useContactNote(convId: string | null) {
 
   const update = async (newText: string) => {
     if (!convId) return;
-    notesCache[convId] = newText;
+    setCachedNote(convId, newText);
     setNote(newText);
     noteListeners.forEach(l => l());
     await saveNote(convId, newText);

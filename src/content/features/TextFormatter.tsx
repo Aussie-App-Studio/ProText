@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SEL } from '../selectors';
 import { useFeature } from '../settings/store';
 
@@ -63,53 +63,88 @@ export function formatBulletList() {
   }
 }
 
-export function TextFormatter() {
-  const enabled = useFeature('textFormatter');
+function TextFormatterInner() {
   const [toolbarPos, setToolbarPos] = useState<{ top: number; left: number } | null>(null);
+  const toolbarVisibleRef = useRef(false);
+  toolbarVisibleRef.current = toolbarPos !== null;
 
   useEffect(() => {
-    if (!enabled) {
-      setToolbarPos(null);
-      return;
-    }
+    let rafId: number | null = null;
+
+    const clearToolbar = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (toolbarVisibleRef.current) {
+        toolbarVisibleRef.current = false;
+        setToolbarPos(null);
+      }
+    };
+
+    const setPosIfChanged = (top: number, left: number) => {
+      const nextTop = Math.round(top);
+      const nextLeft = Math.round(left);
+      setToolbarPos(prev =>
+        prev && prev.top === nextTop && prev.left === nextLeft ? prev : { top: nextTop, left: nextLeft }
+      );
+    };
 
     const checkSelection = () => {
       const activeEl = document.activeElement as HTMLElement | null;
-      if (!activeEl) {
-        setToolbarPos(null);
+      if (!activeEl || (!activeEl.isContentEditable && activeEl.tagName !== 'TEXTAREA')) {
+        clearToolbar();
         return;
       }
 
-      const ed = activeEl.closest?.(SEL.editable) as HTMLElement | null;
-      if (ed) {
+      if (activeEl.isContentEditable) {
         const sel = window.getSelection();
-        if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-          setToolbarPos(null);
+        if (!sel || sel.isCollapsed) {
+          clearToolbar();
           return;
         }
 
-        const range = sel.getRangeAt(0);
-        const rect = range.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          setToolbarPos({
-            top: Math.max(10, rect.top - 42),
-            left: rect.left + rect.width / 2
-          });
+        const ed = activeEl.closest?.(SEL.editable) as HTMLElement | null;
+        if (!ed || !sel.toString().trim()) {
+          clearToolbar();
           return;
         }
-      } else if (activeEl.matches?.(SEL.textarea)) {
-        const ta = activeEl as HTMLTextAreaElement;
-        if (ta.selectionStart !== ta.selectionEnd) {
-          const rect = ta.getBoundingClientRect();
-          setToolbarPos({
-            top: Math.max(10, rect.top - 42),
-            left: rect.left + rect.width / 2
-          });
-          return;
-        }
+
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          const liveSel = window.getSelection();
+          if (!liveSel || liveSel.isCollapsed || liveSel.rangeCount === 0) {
+            clearToolbar();
+            return;
+          }
+          const rect = liveSel.getRangeAt(0).getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            setPosIfChanged(Math.max(10, rect.top - 42), rect.left + rect.width / 2);
+          } else {
+            clearToolbar();
+          }
+        });
+        return;
       }
 
-      setToolbarPos(null);
+      if (activeEl.tagName === 'TEXTAREA') {
+        const ta = activeEl as HTMLTextAreaElement;
+        if (ta.selectionStart === ta.selectionEnd || !ta.matches?.(SEL.textarea)) {
+          clearToolbar();
+          return;
+        }
+
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          const rect = ta.getBoundingClientRect();
+          setPosIfChanged(Math.max(10, rect.top - 42), rect.left + rect.width / 2);
+        });
+        return;
+      }
+
+      clearToolbar();
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -117,7 +152,7 @@ export function TextFormatter() {
       if (e.key !== 'b' && e.key !== 'B' && e.key !== 'i' && e.key !== 'I') return;
 
       const activeEl = document.activeElement as HTMLElement | null;
-      if (!activeEl) return;
+      if (!activeEl || (!activeEl.isContentEditable && activeEl.tagName !== 'TEXTAREA')) return;
       const isFocused = Boolean(activeEl.closest?.(SEL.editable) || activeEl.matches?.(SEL.textarea));
       if (!isFocused) return;
 
@@ -134,12 +169,13 @@ export function TextFormatter() {
     window.addEventListener('keydown', handleKeyDown, true);
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       document.removeEventListener('selectionchange', checkSelection);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [enabled]);
+  }, []);
 
-  if (!enabled || !toolbarPos) return null;
+  if (!toolbarPos) return null;
 
   return (
     <div
@@ -196,4 +232,10 @@ export function TextFormatter() {
       </button>
     </div>
   );
+}
+
+export function TextFormatter() {
+  const enabled = useFeature('textFormatter');
+  if (!enabled) return null;
+  return <TextFormatterInner />;
 }

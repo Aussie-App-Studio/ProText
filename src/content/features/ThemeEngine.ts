@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { getSetting, setSetting } from '../db';
 
 export type ThemeMode = 'dark' | 'light';
@@ -22,7 +22,8 @@ export interface BuiltinTheme {
   name: string;
   category: ThemeCategory;
   dotColor: string;
-  css: string;
+  config?: ThemeCssConfig;
+  paletteOverrides?: Partial<ThemePalette>;
 }
 
 export function isDarkColor(hex: string): boolean {
@@ -347,8 +348,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
     id: 'default',
     name: 'Google Default (Auto)',
     category: 'auto',
-    dotColor: '#3b82f6',
-    css: ''
+    dotColor: '#3b82f6'
   },
   // Dedicated Dark Themes
   {
@@ -356,7 +356,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
     name: 'Default Dark',
     category: 'dark',
     dotColor: '#202124',
-    css: createThemeCss({
+    config: {
       bodyBg: '#202124',
       sidebarBg: '#2a2b2e',
       headerBg: '#202124',
@@ -374,14 +374,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'transparent',
       placeholderColor: '#9aa0a6',
       pickerFill: '#9aa0a6'
-    })
+    },
+    paletteOverrides: {
+      boxBorder: 'rgb(60, 64, 67)',
+      dividerBorder: '#3c4043',
+      snippetBg: '#2a2b2e',
+      snippetBorder: 'rgb(60, 64, 67)'
+    }
   },
   {
     id: 'dracula',
     name: 'Dracula',
     category: 'dark',
     dotColor: '#bd93f9',
-    css: createThemeCss({
+    config: {
       bodyBg: '#282a36',
       sidebarBg: '#21222c',
       selectedBg: '#44475a',
@@ -396,14 +402,14 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'rgba(255, 255, 255, 0.08)',
       placeholderColor: '#6272a4',
       pickerFill: '#bd93f9'
-    })
+    }
   },
   {
     id: 'navy',
     name: 'Navy Midnight',
     category: 'dark',
     dotColor: '#3a86ff',
-    css: createThemeCss({
+    config: {
       bodyBg: '#0b132b',
       sidebarBg: '#1c2541',
       selectedBg: '#243356',
@@ -418,14 +424,14 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'rgba(255, 255, 255, 0.08)',
       placeholderColor: '#8da9c4',
       pickerFill: '#8da9c4'
-    })
+    }
   },
   {
     id: 'forest',
     name: 'Emerald Forest',
     category: 'dark',
     dotColor: '#10b981',
-    css: createThemeCss({
+    config: {
       bodyBg: '#0f201b',
       sidebarBg: '#0b1713',
       selectedBg: '#1a3830',
@@ -440,14 +446,14 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'rgba(255, 255, 255, 0.08)',
       placeholderColor: '#6ee7b7',
       pickerFill: '#6ee7b7'
-    })
+    }
   },
   {
     id: 'cyberpunk',
     name: 'Cyberpunk Neon',
     category: 'dark',
     dotColor: '#00f0ff',
-    css: createThemeCss({
+    config: {
       bodyBg: '#0d0221',
       sidebarBg: '#05050f',
       sidebarBorder: 'rgba(255, 255, 255, 0.1)',
@@ -463,14 +469,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'rgba(0, 240, 255, 0.3)',
       placeholderColor: '#a78bfa',
       pickerFill: '#00f0ff'
-    })
+    },
+    paletteOverrides: {
+      boxBorder: 'rgba(0, 240, 255, 0.3)',
+      dividerBorder: 'rgba(0, 240, 255, 0.15)',
+      snippetBorder: 'rgba(0, 240, 255, 0.2)',
+      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.7)'
+    }
   },
   {
     id: 'pink',
     name: 'Pink Sakura',
     category: 'dark',
     dotColor: '#ec4899',
-    css: createThemeCss({
+    config: {
       bodyBg: '#2a1b24',
       sidebarBg: '#381f2f',
       selectedBg: '#542d47',
@@ -485,14 +497,14 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: 'rgba(255, 255, 255, 0.08)',
       placeholderColor: '#f472b6',
       pickerFill: '#ec4899'
-    })
+    }
   },
   {
     id: 'amoled',
     name: 'AMOLED Pure Black',
     category: 'dark',
     dotColor: '#000000',
-    css: createThemeCss({
+    config: {
       bodyBg: '#000000',
       sidebarBg: '#0a0a0a',
       sidebarBorder: '#262626',
@@ -508,7 +520,13 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#262626',
       placeholderColor: '#a1a1aa',
       pickerFill: '#a1a1aa'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#262626',
+      snippetBg: '#141416',
+      snippetBorder: '#262626',
+      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.8)'
+    }
   },
 
   // Dedicated Light Themes
@@ -517,7 +535,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
     name: 'Clean Light',
     category: 'light',
     dotColor: '#f8fafc',
-    css: createThemeCss({
+    config: {
       bodyBg: '#f8fafc',
       sidebarBg: '#ffffff',
       sidebarBorder: '#e2e8f0',
@@ -533,14 +551,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#e2e8f0',
       placeholderColor: '#64748b',
       pickerFill: '#64748b'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#e2e8f0',
+      snippetBg: '#f1f5f9',
+      snippetBorder: '#e2e8f0',
+      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.1)'
+    }
   },
   {
     id: 'nordic',
     name: 'Nordic Frost',
     category: 'light',
     dotColor: '#0284c7',
-    css: createThemeCss({
+    config: {
       bodyBg: '#f0f9ff',
       sidebarBg: '#ffffff',
       sidebarBorder: '#bae6fd',
@@ -556,14 +580,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#bae6fd',
       placeholderColor: '#0369a1',
       pickerFill: '#0284c7'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#e0f2fe',
+      snippetBg: '#f0f9ff',
+      snippetBorder: '#bae6fd',
+      boxShadow: '0 12px 28px rgba(2, 132, 199, 0.12)'
+    }
   },
   {
     id: 'warm_sand',
     name: 'Warm Paper',
     category: 'light',
     dotColor: '#d97706',
-    css: createThemeCss({
+    config: {
       bodyBg: '#fdfbf7',
       sidebarBg: '#fbf7ee',
       sidebarBorder: '#f2e8d3',
@@ -579,14 +609,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#f2e8d3',
       placeholderColor: '#92400e',
       pickerFill: '#d97706'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#faeed9',
+      snippetBg: '#fdfbf7',
+      snippetBorder: '#f2e8d3',
+      boxShadow: '0 12px 28px rgba(69, 26, 3, 0.1)'
+    }
   },
   {
     id: 'lavender',
     name: 'Lavender Mist',
     category: 'light',
     dotColor: '#9333ea',
-    css: createThemeCss({
+    config: {
       bodyBg: '#faf5ff',
       sidebarBg: '#ffffff',
       sidebarBorder: '#e9d5ff',
@@ -602,14 +638,20 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#e9d5ff',
       placeholderColor: '#7e22ce',
       pickerFill: '#9333ea'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#f3e8ff',
+      snippetBg: '#faf5ff',
+      snippetBorder: '#e9d5ff',
+      boxShadow: '0 12px 28px rgba(147, 51, 234, 0.12)'
+    }
   },
   {
     id: 'mint',
     name: 'Mint Breeze',
     category: 'light',
     dotColor: '#059669',
-    css: createThemeCss({
+    config: {
       bodyBg: '#f0fdf4',
       sidebarBg: '#ffffff',
       sidebarBorder: '#bbf7d0',
@@ -625,7 +667,13 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       inputBoxBorder: '#bbf7d0',
       placeholderColor: '#047857',
       pickerFill: '#059669'
-    })
+    },
+    paletteOverrides: {
+      dividerBorder: '#dcfce7',
+      snippetBg: '#f0fdf4',
+      snippetBorder: '#bbf7d0',
+      boxShadow: '0 12px 28px rgba(5, 150, 105, 0.12)'
+    }
   }
 ];
 
@@ -711,289 +759,70 @@ export function getThemePalette(
   }
 
   // 2. Specific built-in themes
-  switch (themeId) {
-    case 'default_dark':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#2a2b2e',
-        boxBorder: 'rgb(60, 64, 67)',
-        textColor: '#e8eaed',
-        mutedTextColor: '#9aa0a6',
-        dividerBorder: '#3c4043',
-        avatarBg: '#1a73e8',
-        avatarText: '#ffffff',
-        outgoingBg: '#1a73e8',
-        outgoingText: '#ffffff',
-        incomingBg: '#303134',
-        incomingText: '#e8eaed',
-        snippetBg: '#2a2b2e',
-        snippetBorder: 'rgb(60, 64, 67)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-      };
-
-    case 'dracula':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#21222c',
-        boxBorder: 'rgba(255, 255, 255, 0.12)',
-        textColor: '#f8f8f2',
-        mutedTextColor: '#6272a4',
-        dividerBorder: 'rgba(255, 255, 255, 0.08)',
-        avatarBg: '#bd93f9',
-        avatarText: '#282a36',
-        outgoingBg: '#bd93f9',
-        outgoingText: '#282a36',
-        incomingBg: '#44475a',
-        incomingText: '#f8f8f2',
-        snippetBg: '#282a36',
-        snippetBorder: 'rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-      };
-
-    case 'navy':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#1c2541',
-        boxBorder: 'rgba(255, 255, 255, 0.12)',
-        textColor: '#e0e1dd',
-        mutedTextColor: '#8da9c4',
-        dividerBorder: 'rgba(255, 255, 255, 0.08)',
-        avatarBg: '#3a86ff',
-        avatarText: '#ffffff',
-        outgoingBg: '#3a86ff',
-        outgoingText: '#ffffff',
-        incomingBg: '#243356',
-        incomingText: '#e0e1dd',
-        snippetBg: '#0b132b',
-        snippetBorder: 'rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-      };
-
-    case 'forest':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#0b1713',
-        boxBorder: 'rgba(255, 255, 255, 0.12)',
-        textColor: '#d1fae5',
-        mutedTextColor: '#6ee7b7',
-        dividerBorder: 'rgba(255, 255, 255, 0.08)',
-        avatarBg: '#10b981',
-        avatarText: '#042f2e',
-        outgoingBg: '#10b981',
-        outgoingText: '#042f2e',
-        incomingBg: '#1a3830',
-        incomingText: '#d1fae5',
-        snippetBg: '#0f201b',
-        snippetBorder: 'rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-      };
-
-    case 'cyberpunk':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#05050f',
-        boxBorder: 'rgba(0, 240, 255, 0.3)',
-        textColor: '#00f0ff',
-        mutedTextColor: '#a78bfa',
-        dividerBorder: 'rgba(0, 240, 255, 0.15)',
-        avatarBg: '#ff007f',
-        avatarText: '#ffffff',
-        outgoingBg: '#ff007f',
-        outgoingText: '#ffffff',
-        incomingBg: '#241442',
-        incomingText: '#00f0ff',
-        snippetBg: '#0d0221',
-        snippetBorder: 'rgba(0, 240, 255, 0.2)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.7)'
-      };
-
-    case 'pink':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#381f2f',
-        boxBorder: 'rgba(255, 255, 255, 0.12)',
-        textColor: '#fce7f3',
-        mutedTextColor: '#f472b6',
-        dividerBorder: 'rgba(255, 255, 255, 0.08)',
-        avatarBg: '#ec4899',
-        avatarText: '#ffffff',
-        outgoingBg: '#ec4899',
-        outgoingText: '#ffffff',
-        incomingBg: '#542d47',
-        incomingText: '#fce7f3',
-        snippetBg: '#2a1b24',
-        snippetBorder: 'rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-      };
-
-    case 'amoled':
-      return {
-        themeId,
-        isLight: false,
-        boxBg: '#0a0a0a',
-        boxBorder: '#262626',
-        textColor: '#ffffff',
-        mutedTextColor: '#a1a1aa',
-        dividerBorder: '#262626',
-        avatarBg: '#2563eb',
-        avatarText: '#ffffff',
-        outgoingBg: '#2563eb',
-        outgoingText: '#ffffff',
-        incomingBg: '#18181b',
-        incomingText: '#ffffff',
-        snippetBg: '#141416',
-        snippetBorder: '#262626',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.8)'
-      };
-
-    case 'light':
-      return {
-        themeId,
-        isLight: true,
-        boxBg: '#ffffff',
-        boxBorder: '#e2e8f0',
-        textColor: '#0f172a',
-        mutedTextColor: '#64748b',
-        dividerBorder: '#e2e8f0',
-        avatarBg: '#2563eb',
-        avatarText: '#ffffff',
-        outgoingBg: '#2563eb',
-        outgoingText: '#ffffff',
-        incomingBg: '#e2e8f0',
-        incomingText: '#0f172a',
-        snippetBg: '#f1f5f9',
-        snippetBorder: '#e2e8f0',
-        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.1)'
-      };
-
-    case 'nordic':
-      return {
-        themeId,
-        isLight: true,
-        boxBg: '#ffffff',
-        boxBorder: '#bae6fd',
-        textColor: '#0c4a6e',
-        mutedTextColor: '#0369a1',
-        dividerBorder: '#e0f2fe',
-        avatarBg: '#0284c7',
-        avatarText: '#ffffff',
-        outgoingBg: '#0284c7',
-        outgoingText: '#ffffff',
-        incomingBg: '#e0f2fe',
-        incomingText: '#0c4a6e',
-        snippetBg: '#f0f9ff',
-        snippetBorder: '#bae6fd',
-        boxShadow: '0 12px 28px rgba(2, 132, 199, 0.12)'
-      };
-
-    case 'warm_sand':
-      return {
-        themeId,
-        isLight: true,
-        boxBg: '#fbf7ee',
-        boxBorder: '#f2e8d3',
-        textColor: '#451a03',
-        mutedTextColor: '#92400e',
-        dividerBorder: '#faeed9',
-        avatarBg: '#d97706',
-        avatarText: '#ffffff',
-        outgoingBg: '#d97706',
-        outgoingText: '#ffffff',
-        incomingBg: '#fef3c7',
-        incomingText: '#78350f',
-        snippetBg: '#fdfbf7',
-        snippetBorder: '#f2e8d3',
-        boxShadow: '0 12px 28px rgba(69, 26, 3, 0.1)'
-      };
-
-    case 'lavender':
-      return {
-        themeId,
-        isLight: true,
-        boxBg: '#ffffff',
-        boxBorder: '#e9d5ff',
-        textColor: '#3b0764',
-        mutedTextColor: '#7e22ce',
-        dividerBorder: '#f3e8ff',
-        avatarBg: '#9333ea',
-        avatarText: '#ffffff',
-        outgoingBg: '#9333ea',
-        outgoingText: '#ffffff',
-        incomingBg: '#f3e8ff',
-        incomingText: '#581c87',
-        snippetBg: '#faf5ff',
-        snippetBorder: '#e9d5ff',
-        boxShadow: '0 12px 28px rgba(147, 51, 234, 0.12)'
-      };
-
-    case 'mint':
-      return {
-        themeId,
-        isLight: true,
-        boxBg: '#ffffff',
-        boxBorder: '#bbf7d0',
-        textColor: '#064e3b',
-        mutedTextColor: '#047857',
-        dividerBorder: '#dcfce7',
-        avatarBg: '#059669',
-        avatarText: '#ffffff',
-        outgoingBg: '#059669',
-        outgoingText: '#ffffff',
-        incomingBg: '#d1fae5',
-        incomingText: '#065f46',
-        snippetBg: '#f0fdf4',
-        snippetBorder: '#bbf7d0',
-        boxShadow: '0 12px 28px rgba(5, 150, 105, 0.12)'
-      };
-
-    default:
-      // 'default' (Google Default Auto Sync)
-      if (isLight) {
-        return {
-          themeId: 'default',
-          isLight: true,
-          boxBg: '#ffffff',
-          boxBorder: '#dadce0',
-          textColor: '#1f1f1f',
-          mutedTextColor: '#5f6368',
-          dividerBorder: '#f1f3f4',
-          avatarBg: '#0b57d0',
-          avatarText: '#ffffff',
-          outgoingBg: '#0b57d0',
-          outgoingText: '#ffffff',
-          incomingBg: '#f2f2f2',
-          incomingText: '#1f1f1f',
-          snippetBg: '#f8f9fa',
-          snippetBorder: '#dadce0',
-          boxShadow: '0 12px 28px rgba(0, 0, 0, 0.12)'
-        };
-      } else {
-        return {
-          themeId: 'default',
-          isLight: false,
-          boxBg: '#1e1f20',
-          boxBorder: '#444746',
-          textColor: '#e3e3e3',
-          mutedTextColor: '#9aa0a6',
-          dividerBorder: '#303134',
-          avatarBg: '#0b57d0',
-          avatarText: '#ffffff',
-          outgoingBg: '#0b57d0',
-          outgoingText: '#ffffff',
-          incomingBg: '#303134',
-          incomingText: '#e3e3e3',
-          snippetBg: '#282a2d',
-          snippetBorder: 'rgba(255, 255, 255, 0.08)',
-          boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
-        };
-      }
+  const builtin = BUILTIN_THEMES.find(t => t.id === themeId);
+  if (builtin?.config) {
+    const cfg = builtin.config;
+    const isLightTheme = builtin.category === 'light';
+    return {
+      themeId,
+      isLight: isLightTheme,
+      boxBg: cfg.sidebarBg || cfg.bodyBg,
+      boxBorder: cfg.sidebarBorder || (isLightTheme ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.12)'),
+      textColor: cfg.textColor,
+      mutedTextColor: cfg.snippetColor || (isLightTheme ? 'rgba(0, 0, 0, 0.6)' : 'rgba(255, 255, 255, 0.6)'),
+      dividerBorder: isLightTheme ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.08)',
+      avatarBg: cfg.outgoingBg,
+      avatarText: cfg.outgoingText,
+      outgoingBg: cfg.outgoingBg,
+      outgoingText: cfg.outgoingText,
+      incomingBg: cfg.incomingBg,
+      incomingText: cfg.incomingText,
+      snippetBg: cfg.bodyBg,
+      snippetBorder: isLightTheme ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.08)',
+      boxShadow: isLightTheme ? '0 12px 28px rgba(0, 0, 0, 0.12)' : '0 12px 28px rgba(0, 0, 0, 0.5)',
+      ...builtin.paletteOverrides
+    };
   }
+
+  // 3. 'default' (Google Default Auto Sync)
+  if (isLight) {
+    return {
+      themeId: 'default',
+      isLight: true,
+      boxBg: '#ffffff',
+      boxBorder: '#dadce0',
+      textColor: '#1f1f1f',
+      mutedTextColor: '#5f6368',
+      dividerBorder: '#f1f3f4',
+      avatarBg: '#0b57d0',
+      avatarText: '#ffffff',
+      outgoingBg: '#0b57d0',
+      outgoingText: '#ffffff',
+      incomingBg: '#f2f2f2',
+      incomingText: '#1f1f1f',
+      snippetBg: '#f8f9fa',
+      snippetBorder: '#dadce0',
+      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.12)'
+    };
+  }
+  return {
+    themeId: 'default',
+    isLight: false,
+    boxBg: '#1e1f20',
+    boxBorder: '#444746',
+    textColor: '#e3e3e3',
+    mutedTextColor: '#9aa0a6',
+    dividerBorder: '#303134',
+    avatarBg: '#0b57d0',
+    avatarText: '#ffffff',
+    outgoingBg: '#0b57d0',
+    outgoingText: '#ffffff',
+    incomingBg: '#303134',
+    incomingText: '#e3e3e3',
+    snippetBg: '#282a2d',
+    snippetBorder: 'rgba(255, 255, 255, 0.08)',
+    boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)'
+  };
 }
 
 export function getEffectiveMode(themeId: string, customList: CustomTheme[]): ThemeMode {
@@ -1032,6 +861,7 @@ let snapshot: {
   effectiveMode,
   loaded
 };
+let paletteSnapshot: ThemePalette = getThemePalette(currentThemeId, customThemesList, effectiveMode);
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -1041,6 +871,7 @@ function notify() {
     effectiveMode,
     loaded
   };
+  paletteSnapshot = getThemePalette(currentThemeId, customThemesList, effectiveMode);
   listeners.forEach(l => l());
 }
 
@@ -1077,7 +908,7 @@ export function applyThemeById(id: string, customList: CustomTheme[]) {
   let css = '';
 
   if (builtin) {
-    css = builtin.css;
+    css = builtin.config ? createThemeCss(builtin.config) : '';
   } else {
     const custom = customList.find(c => c.id === id);
     if (custom) {
@@ -1199,6 +1030,8 @@ const subscribeTheme = (cb: () => void) => {
   return () => listeners.delete(cb);
 };
 const getThemeSnapshot = () => snapshot;
+const getThemeModeSnapshot = () => snapshot.effectiveMode;
+const getPaletteSnapshot = () => paletteSnapshot;
 
 export function useThemeEngine() {
   const state = useSyncExternalStore(
@@ -1255,12 +1088,10 @@ export function useThemeEngine() {
 
 /** Hook to get active mode: 'dark' | 'light' */
 export function useThemeMode(): ThemeMode {
-  const { effectiveMode } = useThemeEngine();
-  return effectiveMode;
+  return useSyncExternalStore(subscribeTheme, getThemeModeSnapshot);
 }
 
 /** Hook to get fully resolved palette matching current theme */
 export function useThemePalette(): ThemePalette {
-  const { currentTheme, customThemes, effectiveMode } = useThemeEngine();
-  return getThemePalette(currentTheme, customThemes, effectiveMode);
+  return useSyncExternalStore(subscribeTheme, getPaletteSnapshot);
 }

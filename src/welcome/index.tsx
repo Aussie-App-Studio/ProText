@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import '../content/styles.css';
+import './styles.css';
 import { WelcomeApp } from './WelcomeApp';
 
 const container = document.getElementById('root');

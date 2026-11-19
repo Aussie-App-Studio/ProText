@@ -57,19 +57,19 @@ const PRIVACY_CSS = `
     user-select: auto !important;
   }
 
-  body.mp-privacy-active mws-message-wrapper [data-e2e-text-message-content],
-  body.mp-privacy-active mws-message-wrapper mws-image-attachment,
-  body.mp-privacy-active mws-message-wrapper mws-audio-attachment,
-  body.mp-privacy-active mws-message-wrapper mws-preview-card,
+  body.mp-privacy-active mws-message-wrapper [data-e2e-text-message-content]:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper mws-image-attachment:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper mws-audio-attachment:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper mws-preview-card:not(mws-message-part-content *),
   body.mp-privacy-active mws-message-part-content {
     filter: blur(7px) !important;
     transition: filter 0.18s ease-in-out !important;
     user-select: none !important;
   }
-  body.mp-privacy-active mws-message-wrapper:hover [data-e2e-text-message-content],
-  body.mp-privacy-active mws-message-wrapper:hover mws-image-attachment,
-  body.mp-privacy-active mws-message-wrapper:hover mws-audio-attachment,
-  body.mp-privacy-active mws-message-wrapper:hover mws-preview-card,
+  body.mp-privacy-active mws-message-wrapper:hover [data-e2e-text-message-content]:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper:hover mws-image-attachment:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper:hover mws-audio-attachment:not(mws-message-part-content *),
+  body.mp-privacy-active mws-message-wrapper:hover mws-preview-card:not(mws-message-part-content *),
   body.mp-privacy-active mws-message-wrapper:hover mws-message-part-content {
     filter: blur(0) !important;
     user-select: auto !important;
@@ -123,51 +123,98 @@ const subscribe = (cb: () => void) => {
 };
 
 const getSnapshot = () => snapshot;
+const getActiveSnapshot = () => snapshot.config.active;
+const getToastSnapshot = () => snapshot.toast;
+
+export function togglePrivacyShield(showNotification = true) {
+  const nextActive = !currentConfig.active;
+  const nextConfig: PrivacyShieldConfig = { active: nextActive };
+  currentConfig = nextConfig;
+  syncBodyClasses(nextConfig);
+  setSetting(STORAGE_KEY, nextConfig);
+  if (showNotification) {
+    showToast(
+      nextActive ? 'Privacy Shield Enabled (Hover to reveal)' : 'Privacy Shield Paused',
+      nextActive ? '🛡️' : '👁️',
+      nextActive
+    );
+  }
+  notify();
+}
 
 export function usePrivacyShield() {
   const store = useSyncExternalStore(subscribe, getSnapshot);
 
-  const toggleShield = (showNotification = true) => {
-    const nextActive = !currentConfig.active;
-    const nextConfig: PrivacyShieldConfig = { active: nextActive };
-    currentConfig = nextConfig;
-    syncBodyClasses(nextConfig);
-    setSetting(STORAGE_KEY, nextConfig);
-    if (showNotification) {
-      showToast(
-        nextActive ? 'Privacy Shield Enabled (Hover to reveal)' : 'Privacy Shield Paused',
-        nextActive ? '🛡️' : '👁️',
-        nextActive
-      );
-    }
-    notify();
-  };
-
   return {
     ...store,
-    toggleShield
+    toggleShield: togglePrivacyShield
   };
 }
 
-/** Injected into Google's header next to M+ and Group Messages buttons */
-export function PrivacyShieldButton() {
-  const featureEnabled = useFeature('privacyShield');
-  const { config, toggleShield } = usePrivacyShield();
-  const themeMode = useThemeMode();
-  const isLight = themeMode === 'light';
+export function usePrivacyShieldActive(): boolean {
+  return useSyncExternalStore(subscribe, getActiveSnapshot);
+}
 
-  // Global Alt + P keyboard shortcut
+export function usePrivacyShieldToast() {
+  return useSyncExternalStore(subscribe, getToastSnapshot);
+}
+
+export function usePrivacyShieldShortcut(featureEnabled: boolean) {
   useEffect(() => {
     if (!featureEnabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && (e.key === 'p' || e.key === 'P' || e.code === 'KeyP')) {
         e.preventDefault();
-        toggleShield(true);
+        togglePrivacyShield(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [featureEnabled, toggleShield]);
+  }, [featureEnabled]);
+}
+
+/** Button UI shared by TopHeaderBar and PrivacyShieldButton */
+export function PrivacyShieldButtonInner() {
+  const active = usePrivacyShieldActive();
+  const themeMode = useThemeMode();
+  const isLight = themeMode === 'light';
+
+  return (
+    <button
+      type="button"
+      onClick={() => togglePrivacyShield(true)}
+      title={
+        active
+          ? 'Privacy Shield is ON (Alt+P to toggle). Click to turn off.'
+          : 'Privacy Shield is OFF (Alt+P to toggle). Click to turn on.'
+      }
+      className={`cursor-pointer flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-xs transition-colors font-sans ${
+        active
+          ? isLight
+            ? 'border-[#0b57d0] bg-[#0b57d0] text-white hover:bg-[#0842a0]'
+            : 'border-[#004a77] bg-[#004a77] text-[#c2e7ff] hover:bg-[#005a92]'
+          : isLight
+            ? 'border-[#dadce0] bg-[#f1f3f4] text-[#3c4043] hover:bg-[#e8eaed] hover:text-[#1f1f1f]'
+            : 'border-[#dadce0]/12 bg-[#303134] text-[#e8eaed] hover:bg-[#3c4043]'
+      }`}
+    >
+      <VisibilityOffIcon
+        size={15}
+        className={
+          active
+            ? isLight ? 'text-white' : 'text-[#c2e7ff]'
+            : isLight ? 'text-[#3c4043]' : 'text-[#dadce0]'
+        }
+      />
+      <span>{active ? 'Shield ON' : 'Privacy'}</span>
+    </button>
+  );
+}
+
+/** Injected into Google's header next to M+ and Group Messages buttons */
+export function PrivacyShieldButton() {
+  const featureEnabled = useFeature('privacyShield');
+  usePrivacyShieldShortcut(featureEnabled);
 
   if (!featureEnabled) return null;
 
@@ -178,41 +225,14 @@ export function PrivacyShieldButton() {
       id="privacy-shield-button"
       hostStyle="display:flex;align-items:center;margin-right:6px;"
     >
-      <button
-        type="button"
-        onClick={() => toggleShield(true)}
-        title={
-          config.active
-            ? 'Privacy Shield is ON (Alt+P to toggle). Click to turn off.'
-            : 'Privacy Shield is OFF (Alt+P to toggle). Click to turn on.'
-        }
-        className={`cursor-pointer flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium shadow-xs transition-colors font-sans ${
-          config.active
-            ? isLight
-              ? 'border-[#0b57d0] bg-[#0b57d0] text-white hover:bg-[#0842a0]'
-              : 'border-[#004a77] bg-[#004a77] text-[#c2e7ff] hover:bg-[#005a92]'
-            : isLight
-              ? 'border-[#dadce0] bg-[#f1f3f4] text-[#3c4043] hover:bg-[#e8eaed] hover:text-[#1f1f1f]'
-              : 'border-[#dadce0]/12 bg-[#303134] text-[#e8eaed] hover:bg-[#3c4043]'
-        }`}
-      >
-        <VisibilityOffIcon
-          size={15}
-          className={
-            config.active
-              ? isLight ? 'text-white' : 'text-[#c2e7ff]'
-              : isLight ? 'text-[#3c4043]' : 'text-[#dadce0]'
-          }
-        />
-        <span>{config.active ? 'Shield ON' : 'Privacy'}</span>
-      </button>
+      <PrivacyShieldButtonInner />
     </Slot>
   );
 }
 
 /** Floating toast when toggled via keyboard or button */
 export function PrivacyShieldToast() {
-  const { toast } = usePrivacyShield();
+  const toast = usePrivacyShieldToast();
   if (!toast) return null;
 
   return (

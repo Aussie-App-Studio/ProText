@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 
 /**
  * Anchor engine: ONE shared MutationObserver for the whole extension.
@@ -29,10 +29,26 @@ function checkUrl() {
   }
 }
 
+function hasElementMutation(records: MutationRecord[]): boolean {
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    const added = rec.addedNodes;
+    for (let j = 0; j < added.length; j++) {
+      if (added[j].nodeType === 1) return true;
+    }
+    const removed = rec.removedNodes;
+    for (let j = 0; j < removed.length; j++) {
+      if (removed[j].nodeType === 1) return true;
+    }
+  }
+  return false;
+}
+
 function check() {
   scheduled = false;
   checkUrl();
   for (const w of watches.values()) {
+    if (w.current && w.current.isConnected) continue;
     const el = document.querySelector(w.selector);
     if (el !== w.current) {
       w.current = el;
@@ -44,7 +60,17 @@ function check() {
 function schedule() {
   if (scheduled) return;
   scheduled = true;
-  queueMicrotask(check);
+  if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined' && !document.hidden) {
+    requestAnimationFrame(check);
+  } else {
+    setTimeout(check, 50);
+  }
+}
+
+function onMutations(records: MutationRecord[]) {
+  checkUrl();
+  if (watches.size === 0 || !hasElementMutation(records)) return;
+  schedule();
 }
 
 let popstateBound = false;
@@ -55,7 +81,7 @@ function ensureObserver() {
     window.addEventListener('popstate', checkUrl);
   }
   if (observer) return;
-  observer = new MutationObserver(schedule);
+  observer = new MutationObserver(onMutations);
   observer.observe(document.documentElement, { childList: true, subtree: true });
 }
 
@@ -87,8 +113,15 @@ export function watchAnchor(selector: string, listener: Listener): () => void {
 /** React hook: returns the live element matching `selector` (or null). */
 export function useAnchor(selector: string): Element | null {
   return useSyncExternalStore(
-    (cb) => watchAnchor(selector, () => cb()),
-    () => document.querySelector(selector)
+    (cb) => {
+      let initial = true;
+      const unwatch = watchAnchor(selector, () => {
+        if (!initial) cb();
+      });
+      initial = false;
+      return unwatch;
+    },
+    () => (watches.has(selector) ? watches.get(selector)!.current : document.querySelector(selector))
   );
 }
 
@@ -104,6 +137,7 @@ function runSidebarPass() {
   if (!sidebarEl || !sidebarListeners.size) return;
   const items = sidebarEl.querySelectorAll('mws-conversation-list-item');
   sidebarListeners.forEach(l => l(sidebarEl!, items));
+  sidebarObserver?.takeRecords();
 }
 
 function scheduleSidebarPass() {
@@ -131,11 +165,12 @@ export function watchSidebar(listener: SidebarListener): () => void {
           attributes: true,
           attributeFilter: ['data-e2e-is-unread']
         });
-        listener(el, el.querySelectorAll('mws-conversation-list-item'));
+        runSidebarPass();
       }
     });
   } else if (sidebarEl) {
     listener(sidebarEl, sidebarEl.querySelectorAll('mws-conversation-list-item'));
+    sidebarObserver?.takeRecords();
   }
 
   return () => {
@@ -148,21 +183,4 @@ export function watchSidebar(listener: SidebarListener): () => void {
       sidebarEl = null;
     }
   };
-}
-
-/** Watch many elements at once (e.g. every conversation list item). Fires on any DOM change, coalesced. */
-export function useAnchors(selector: string): Element[] {
-  const [els, setEls] = useState<Element[]>([]);
-  useEffect(() => {
-    ensureObserver();
-    const update = () => {
-      const next = Array.from(document.querySelectorAll(selector));
-      setEls(prev => (prev.length === next.length && prev.every((e, i) => e === next[i]) ? prev : next));
-    };
-    update();
-    const mo = new MutationObserver(() => queueMicrotask(update));
-    mo.observe(document.documentElement, { childList: true, subtree: true });
-    return () => mo.disconnect();
-  }, [selector]);
-  return els;
 }

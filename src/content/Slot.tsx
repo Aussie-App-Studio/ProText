@@ -12,6 +12,15 @@ export function getSheet() {
   return sheet;
 }
 
+export function stopKeyLeak(e: Event) {
+  const ke = e as KeyboardEvent;
+  if (ke.key === 'Escape') return;
+  const t = ke.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+    ke.stopPropagation();
+  }
+}
+
 /**
  * Renders `children` into a fresh shadow-DOM host inserted next to the anchor element.
  * If Angular re-renders and drops our host, we re-insert it; if the anchor goes away, we unmount.
@@ -33,14 +42,6 @@ export function Slot({ anchor, position, id, className, hostStyle, children }: {
     if (className) host.className = className;
     if (hostStyle) host.style.cssText = hostStyle;
     const shadow = host.attachShadow({ mode: 'open' });
-    const stopKeyLeak = (e: Event) => {
-      const ke = e as KeyboardEvent;
-      if (ke.key === 'Escape') return;
-      const t = ke.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
-        ke.stopPropagation();
-      }
-    };
     shadow.addEventListener('keydown', stopKeyLeak);
     shadow.addEventListener('keypress', stopKeyLeak);
     shadow.addEventListener('keyup', stopKeyLeak);

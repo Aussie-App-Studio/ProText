@@ -14,6 +14,10 @@ import {
   completeSettingsIntro,
   setMPlusPillVisible,
   setFeature,
+  useHasSeenSettingsIntro,
+  useMPlusPillVisible,
+  useSettingsIntroOpen,
+  useSettingsOpen,
   useStore,
   useUndoSendDelay,
   setUndoSendDelay,
@@ -23,10 +27,10 @@ import {
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
 import { ThemeBuilder } from './ThemeBuilder';
 import { useQuickEmojis, EmojiCustomizer } from '../features/QuickEmojiBar';
-import { exportAllData, importAllData, getAllStoredContacts, type MessagesPlusBackup } from '../db';
+import { exportBackupFile, exportGoogleContactsCsv, importBackupFile } from './backupHelpers';
 import { SettingsGearIcon } from '../ui/MaterialIcons';
 
-/** Ensures "Messages+ Settings" is placed natively inside Google's top-left hamburger menu right beside Settings */
+/** Ensures "ProText Settings" is placed natively inside Google's top-left hamburger menu right beside Settings */
 export function useHamburgerMenuSettingsItem() {
   useEffect(() => {
     const injectIntoMenu = (middleNavList: Element) => {
@@ -73,38 +77,101 @@ export function useHamburgerMenuSettingsItem() {
     };
 
     let listObserver: MutationObserver | null = null;
-    const unwatch = watchAnchor('.middle-nav-list', el => {
+    let observedMenu: Element | null = null;
+    let waitObserver: MutationObserver | null = null;
+    let waitTimeout: number | null = null;
+
+    const attachToMenu = (el: Element) => {
+      injectIntoMenu(el);
+      if (observedMenu === el && listObserver) return;
       listObserver?.disconnect();
-      listObserver = null;
-      if (el) {
+      observedMenu = el;
+      listObserver = new MutationObserver(() => {
+        if (!el.isConnected) {
+          listObserver?.disconnect();
+          listObserver = null;
+          observedMenu = null;
+          return;
+        }
         injectIntoMenu(el);
-        listObserver = new MutationObserver(() => injectIntoMenu(el));
-        listObserver.observe(el, { childList: true });
-      }
+      });
+      listObserver.observe(el, { childList: true });
+    };
+
+    const checkMenuNow = () => {
+      const existing = document.querySelector('.middle-nav-list');
+      if (existing) attachToMenu(existing);
+    };
+
+    // Check once on mount and whenever Google's branded header appears/re-renders
+    const unwatchHeader = watchAnchor(SEL.header, () => {
+      checkMenuNow();
     });
 
+    // Only observe DOM for .middle-nav-list when user clicks the hamburger menu button
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const menuBtn = target.closest(
+        'mw-branded-header button, button[aria-label*="menu" i], button[aria-label*="drawer" i], button[aria-label*="navigation" i]'
+      );
+      if (!menuBtn) return;
+
+      const existing = document.querySelector('.middle-nav-list');
+      if (existing) {
+        attachToMenu(existing);
+        return;
+      }
+
+      waitObserver?.disconnect();
+      if (waitTimeout !== null) clearTimeout(waitTimeout);
+      waitObserver = new MutationObserver(() => {
+        const menu = document.querySelector('.middle-nav-list');
+        if (menu) {
+          waitObserver?.disconnect();
+          waitObserver = null;
+          if (waitTimeout !== null) {
+            clearTimeout(waitTimeout);
+            waitTimeout = null;
+          }
+          attachToMenu(menu);
+        }
+      });
+      if (document.body) {
+        waitObserver.observe(document.body, { childList: true, subtree: true });
+      }
+      waitTimeout = window.setTimeout(() => {
+        waitObserver?.disconnect();
+        waitObserver = null;
+        waitTimeout = null;
+      }, 3000);
+    };
+    document.addEventListener('click', onDocClick, true);
+
     return () => {
-      unwatch();
+      unwatchHeader();
+      document.removeEventListener('click', onDocClick, true);
       listObserver?.disconnect();
+      waitObserver?.disconnect();
+      if (waitTimeout !== null) clearTimeout(waitTimeout);
     };
   }, []);
 }
 
-/** "ProText" button injected into Google's header, left of the account switcher. */
-export function SettingsButton() {
-  const { mPlusPillVisible, hasSeenSettingsIntro } = useStore();
-  useHamburgerMenuSettingsItem();
-
-  if (!mPlusPillVisible) return null;
+/** Button UI shared by TopHeaderBar and SettingsButton */
+export function SettingsButtonInner() {
+  const hasSeenSettingsIntro = useHasSeenSettingsIntro();
 
   return (
-    <Slot anchor={SEL.accountSwitcher} position="before" id="settings-button" hostStyle="display:flex;align-items:center;margin-right:8px">
-      <style>{`
-        @keyframes mp-pulse-fade {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.35; transform: scale(0.96); }
-        }
-      `}</style>
+    <>
+      {!hasSeenSettingsIntro && (
+        <style>{`
+          @keyframes mp-pulse-fade {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.35; transform: scale(0.96); }
+          }
+        `}</style>
+      )}
       <div
         className={`inline-flex items-center rounded-full bg-blue-600 hover:bg-blue-500 shadow-xs transition-all font-sans p-0.5 ${
           !hasSeenSettingsIntro ? 'ring-2 ring-blue-300/60 shadow-blue-500/40' : ''
@@ -137,22 +204,31 @@ export function SettingsButton() {
           <SettingsGearIcon size={14} />
         </button>
       </div>
+    </>
+  );
+}
+
+/** "ProText" button injected into Google's header, left of the account switcher. */
+export function SettingsButton() {
+  const mPlusPillVisible = useMPlusPillVisible();
+  useHamburgerMenuSettingsItem();
+
+  if (!mPlusPillVisible) return null;
+
+  return (
+    <Slot anchor={SEL.accountSwitcher} position="before" id="settings-button" hostStyle="display:flex;align-items:center;margin-right:8px">
+      <SettingsButtonInner />
     </Slot>
   );
 }
 
 /** First-time choice modal explaining hamburger menu settings vs. M+ header pill */
-export function SettingsIntroModal() {
-  const { settingsIntroOpen } = useStore();
-
+function SettingsIntroModalInner() {
   useEffect(() => {
-    if (!settingsIntroOpen) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeSettingsIntro();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [settingsIntroOpen]);
-
-  if (!settingsIntroOpen) return null;
+  }, []);
 
   return (
     <div
@@ -232,6 +308,12 @@ export function SettingsIntroModal() {
   );
 }
 
+export function SettingsIntroModal() {
+  const settingsIntroOpen = useSettingsIntroOpen();
+  if (!settingsIntroOpen) return null;
+  return <SettingsIntroModalInner />;
+}
+
 function Toggle({
   on,
   onChange,
@@ -264,8 +346,9 @@ function Toggle({
 }
 
 /** Modal rendered in the extension's own root (fixed overlay, above Google's UI). */
-export function SettingsModal() {
-  const { settingsOpen, flags, mPlusPillVisible } = useStore();
+function SettingsModalInner() {
+  const { flags } = useStore();
+  const mPlusPillVisible = useMPlusPillVisible();
   const undoSendDelay = useUndoSendDelay();
   const { currentTheme, customThemes, effectiveMode, selectTheme, saveCustom, deleteCustom } = useThemeEngine();
   const isLight = effectiveMode === 'light';
@@ -278,104 +361,17 @@ export function SettingsModal() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!settingsOpen) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeSettings();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [settingsOpen]);
+  }, []);
 
-  const handleExportBackup = async () => {
-    try {
-      const backup = await exportAllData();
-      const jsonStr = JSON.stringify(backup, null, 2);
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      a.href = url;
-      a.download = `messages-plus-backup-${dateStr}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setBackupStatus('✓ Backup saved to your downloads!');
-      setTimeout(() => setBackupStatus(null), 4000);
-    } catch (err: any) {
-      alert(`Export failed: ${err.message}`);
-    }
-  };
+  const handleExportBackup = () => exportBackupFile(setBackupStatus);
 
-  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) =>
+    importBackupFile(e, fileInputRef, setBackupStatus, { confirmPrompt: true, reloadDelayMs: 1500 });
 
-    try {
-      const text = await file.text();
-      const parsed: MessagesPlusBackup = JSON.parse(text);
-      if (!parsed.data || typeof parsed.data !== 'object') {
-        throw new Error('Invalid ProText backup file format.');
-      }
-
-      if (!confirm('This will restore all saved groups, message templates, pastoral notes, aliases, and settings from the backup file. Proceed?')) {
-        if (fileInputRef.current) fileInputRef.current.value = '';
-        return;
-      }
-
-      const { counts } = await importAllData(parsed);
-      const summary = Object.entries(counts)
-        .map(([k, v]) => `${v} ${k}`)
-        .join(', ');
-
-      setBackupStatus(`✓ Restored: ${summary}! Refreshing...`);
-      setTimeout(() => {
-        location.reload();
-      }, 1500);
-    } catch (err: any) {
-      alert(`Import failed: ${err.message}`);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleExportGoogleContactsCSV = async () => {
-    try {
-      const contactsMap = await getAllStoredContacts();
-      const list = Object.values(contactsMap);
-      if (list.length === 0) {
-        alert('No local contacts found yet. Upload a Planning Center list or save contact names first.');
-        return;
-      }
-
-      // Standard Google Contacts CSV headers
-      const csvLines = [
-        'Given Name,Family Name,Name,Phone 1 - Type,Phone 1 - Value,E-mail 1 - Type,E-mail 1 - Value'
-      ];
-
-      for (const c of list) {
-        const first = (c.firstName || c.name.split(/\s+/)[0] || '').replace(/"/g, '""');
-        const last = (c.lastName || c.name.split(/\s+/).slice(1).join(' ') || '').replace(/"/g, '""');
-        const full = (c.name || '').replace(/"/g, '""');
-        const phone = (c.phone || '').replace(/"/g, '""');
-        const email = (c.email || '').replace(/"/g, '""');
-
-        csvLines.push(
-          `"${first}","${last}","${full}","Mobile","${phone}","Home","${email}"`
-        );
-      }
-
-      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `google-contacts-import-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-
-      setBackupStatus(`✓ Exported ${list.length} contacts for Google Contacts!`);
-      setTimeout(() => setBackupStatus(null), 4000);
-    } catch (err: any) {
-      alert(`Export failed: ${err.message}`);
-    }
-  };
-
-  if (!settingsOpen) return null;
+  const handleExportGoogleContactsCSV = () => exportGoogleContactsCsv(setBackupStatus);
 
   return (
     <div className="fixed inset-0 z-[2147483647] pointer-events-auto flex items-center justify-center bg-black/60 backdrop-blur-xs" onClick={closeSettings}>
@@ -944,4 +940,10 @@ export function SettingsModal() {
       </div>
     </div>
   );
+}
+
+export function SettingsModal() {
+  const settingsOpen = useSettingsOpen();
+  if (!settingsOpen) return null;
+  return <SettingsModalInner />;
 }

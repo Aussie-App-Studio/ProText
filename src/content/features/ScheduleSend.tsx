@@ -61,7 +61,17 @@ function notify() {
   listeners.forEach(l => l());
 }
 
+let scheduledLoaded = false;
+
+function ensureScheduledLoaded() {
+  if (!scheduledLoaded) {
+    scheduledLoaded = true;
+    void reloadScheduledMessages();
+  }
+}
+
 const subscribe = (cb: () => void) => {
+  ensureScheduledLoaded();
   listeners.add(cb);
   return () => listeners.delete(cb);
 };
@@ -72,11 +82,10 @@ export function useScheduleSendStore() {
 }
 
 export async function reloadScheduledMessages() {
+  scheduledLoaded = true;
   cachedScheduled = await getScheduledMessages();
   notify();
 }
-
-void reloadScheduledMessages();
 
 function showScheduleToast(msg: string) {
   toastMessage = msg;
@@ -346,19 +355,20 @@ export function ScheduleSendComposerButton() {
 }
 
 /** Inline Scheduled Messages tray rendered right above the composer in the active chat */
-function InlineScheduledQueue() {
-  const { scheduled } = useScheduleSendStore();
+function InlineScheduledQueue({
+  convId,
+  chatScheduled
+}: {
+  convId: string;
+  chatScheduled: ScheduledMessage[];
+}) {
   const isPhoneConnected = usePhoneConnectionStatus();
-  const convId = useActiveConversationId() || '';
   const [expanded, setExpanded] = useState(true);
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveActionId(null);
   }, [convId]);
-
-  const chatScheduled = scheduled.filter(m => m.conversationId === convId);
-  if (!convId || chatScheduled.length === 0) return null;
 
   const handleSendNow = async (msg: ScheduledMessage) => {
     setActiveActionId(null);
@@ -532,15 +542,265 @@ function InlineScheduledQueue() {
   );
 }
 
-export function ScheduleSendFeature() {
-  const enabled = useFeature('scheduleSend');
-  const { modal, scheduled, toast } = useScheduleSendStore();
-  const isPhoneConnected = usePhoneConnectionStatus();
+/** Only mounts the scheduled queue Slot (and phone observer) when this conversation has pending messages */
+function InlineScheduledQueueHost({ scheduled }: { scheduled: ScheduledMessage[] }) {
+  const convId = useActiveConversationId() || '';
+  const chatScheduled = convId ? scheduled.filter(m => m.conversationId === convId) : [];
+  if (!convId || chatScheduled.length === 0) return null;
 
-  const [messageText, setMessageText] = useState('');
+  return (
+    <Slot
+      anchor={SEL.composeContainer}
+      position="before"
+      id="scheduled-messages-queue"
+      hostStyle="width: calc(100% - 60px); max-width: 975px; margin: 0 auto; display: block;"
+    >
+      <InlineScheduledQueue convId={convId} chatScheduled={chatScheduled} />
+    </Slot>
+  );
+}
+
+/** Modal rendered ONLY when open, keeping phone connection observer & smart presets idle otherwise */
+function ScheduleSendModal({
+  modal,
+  scheduledCount
+}: {
+  modal: ScheduleModalState;
+  scheduledCount: number;
+}) {
+  const isPhoneConnected = usePhoneConnectionStatus();
+  const [messageText, setMessageText] = useState(modal.initialText);
   const [customMode, setCustomMode] = useState(false);
   const [customDate, setCustomDate] = useState('');
   const [customTime, setCustomTime] = useState('');
+
+  useEffect(() => {
+    setMessageText(modal.initialText);
+    setCustomMode(false);
+
+    const defaultDate = modal.editingMessage
+      ? new Date(modal.editingMessage.scheduledFor)
+      : new Date(Date.now() + 3600 * 1000);
+
+    const yyyy = defaultDate.getFullYear();
+    const mm = String(defaultDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(defaultDate.getDate()).padStart(2, '0');
+    const hh = String(defaultDate.getHours()).padStart(2, '0');
+    const min = String(defaultDate.getMinutes()).padStart(2, '0');
+
+    setCustomDate(`${yyyy}-${mm}-${dd}`);
+    setCustomTime(`${hh}:${min}`);
+  }, [modal.initialText, modal.editingMessage]);
+
+  const handleConfirmSchedule = async (timestamp: number) => {
+    const trimmed = messageText.trim();
+    if (!trimmed) return;
+
+    const convId = modal.editingMessage?.conversationId || getActiveConversationId();
+    const contactName = modal.editingMessage?.contactName || getActiveContactName();
+
+    if (!convId) {
+      showScheduleToast('Please open a conversation first');
+      return;
+    }
+
+    const msg: ScheduledMessage = {
+      id: modal.editingMessage?.id || `sched-${Date.now()}`,
+      conversationId: convId,
+      contactName,
+      text: trimmed,
+      scheduledFor: timestamp,
+      createdAt: modal.editingMessage?.createdAt || Date.now(),
+      status: 'scheduled'
+    };
+
+    await saveScheduledMessage(msg);
+    if (!modal.editingMessage) {
+      clearComposerText();
+    }
+    await reloadScheduledMessages();
+    closeScheduleModal();
+    showScheduleToast(`Scheduled for ${formatScheduledTimestamp(timestamp)}`);
+  };
+
+  const handleCustomSave = () => {
+    if (!customDate || !customTime) return;
+    const dt = new Date(`${customDate}T${customTime}`);
+    if (isNaN(dt.getTime())) return;
+    handleConfirmSchedule(dt.getTime());
+  };
+
+  const presets = getSmartPresets();
+
+  return (
+    <div
+      data-testid="schedule-send-modal"
+      className="fixed inset-0 z-[2147483646] pointer-events-auto flex items-center justify-center bg-black/60 backdrop-blur-xs font-sans text-xs"
+      onClick={closeScheduleModal}
+      onKeyDown={e => e.stopPropagation()}
+    >
+      <div
+        className="w-[390px] max-w-[94vw] rounded-3xl border border-gray-700/80 bg-[#1e2025] text-gray-100 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Dialog Header */}
+        <div className="px-6 pt-5 pb-3 border-b border-gray-800">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-white flex items-center gap-2">
+              <span className="text-blue-400">🕒</span>
+              <span>{modal.editingMessage ? 'Update scheduled message' : 'Schedule send'}</span>
+            </h3>
+            <button
+              type="button"
+              onClick={closeScheduleModal}
+              className="cursor-pointer text-gray-400 hover:text-white text-sm px-1.5 py-0.5 rounded-lg hover:bg-white/10"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
+            <span>{getTimezoneLabel()}</span>
+            <span className="flex items-center gap-1.5 text-[10px]">
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  isPhoneConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <span className={isPhoneConnected ? 'text-emerald-300' : 'text-amber-300 font-medium'}>
+                {isPhoneConnected ? 'Phone connected' : 'Phone offline'}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* Editable Message Input Box */}
+        <div className="px-6 pt-3.5 pb-2">
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">
+            Message to {modal.editingMessage?.contactName || getActiveContactName()}
+          </label>
+          <textarea
+            data-testid="schedule-send-message-input"
+            value={messageText}
+            onChange={e => setMessageText(e.target.value)}
+            placeholder="Type message to schedule..."
+            rows={2}
+            autoFocus={!messageText}
+            className="w-full rounded-xl border border-gray-700 bg-gray-900/90 px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"
+          />
+        </div>
+
+        {/* Browser Alarms & Phone Connection Explainer */}
+        <div className="mx-6 mb-2 flex items-start gap-2.5 rounded-xl border border-blue-500/35 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200/90 leading-tight">
+          <span className="text-sm shrink-0">⏰</span>
+          <div>
+            <span className="font-semibold text-blue-100">Scheduled via Browser Alarms:</span>
+            <span className="text-blue-200/80 ml-1">
+              Scheduled texts are backed by chrome.alarms. If your phone disconnects or PC sleeps, messages pause safely. Messages delayed &gt;10 mins will ask for your confirmation before sending.
+            </span>
+          </div>
+        </div>
+
+        {!customMode ? (
+          /* Android Preset List + Select Date & Time */
+          <div className="px-3 py-2 space-y-0.5">
+            {presets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`schedule-preset-${preset.id}`}
+                disabled={!messageText.trim()}
+                onClick={() => handleConfirmSchedule(preset.timestamp)}
+                className="cursor-pointer w-full flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-white/8 disabled:opacity-40 disabled:cursor-not-allowed group"
+              >
+                <span className="text-xs font-medium text-gray-200 group-hover:text-white">
+                  {preset.label}
+                </span>
+                <span className="text-xs text-gray-400 group-hover:text-blue-300 font-medium">
+                  {preset.timeText}
+                </span>
+              </button>
+            ))}
+
+            <div className="my-1 border-t border-gray-800/80 mx-3" />
+
+            <button
+              type="button"
+              data-testid="schedule-custom-datetime-btn"
+              onClick={() => setCustomMode(true)}
+              className="cursor-pointer w-full flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-blue-500/15 text-blue-300"
+            >
+              <span className="flex items-center gap-2.5 font-medium text-xs">
+                <span>📅</span>
+                <span>Select date and time</span>
+              </span>
+              <span className="text-gray-400">➔</span>
+            </button>
+          </div>
+        ) : (
+          /* Custom Date & Time Picker View */
+          <div className="px-6 py-3 space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-medium text-gray-400 mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  data-testid="schedule-custom-date"
+                  value={customDate}
+                  onChange={e => setCustomDate(e.target.value)}
+                  className="w-full rounded-xl border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs text-white outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-medium text-gray-400 mb-1">
+                  Time
+                </label>
+                <input
+                  type="time"
+                  data-testid="schedule-custom-time"
+                  value={customTime}
+                  onChange={e => setCustomTime(e.target.value)}
+                  className="w-full rounded-xl border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs text-white outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-gray-800">
+              <button
+                type="button"
+                onClick={() => setCustomMode(false)}
+                className="cursor-pointer rounded-xl px-3 py-1.5 text-xs text-gray-400 hover:bg-white/10 hover:text-white"
+              >
+                ← Back to presets
+              </button>
+
+              <button
+                type="button"
+                data-testid="schedule-custom-save-btn"
+                disabled={!messageText.trim() || !customDate || !customTime}
+                onClick={handleCustomSave}
+                className="cursor-pointer rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 px-4 py-1.5 text-xs font-semibold text-white shadow"
+              >
+                Save & Schedule
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Footer Tip */}
+        <div className="bg-[#18191e] px-6 py-2.5 text-[10px] text-gray-500 flex items-center justify-between border-t border-gray-800/80">
+          <span>Tip: Long-press or right-click Send anytime</span>
+          <span>{scheduledCount} scheduled</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ScheduleSendController() {
+  const { modal, scheduled, toast } = useScheduleSendStore();
+
   const [dueAlert, setDueAlert] = useState<ScheduledMessage | null>(null);
   const [staleReview, setStaleReview] = useState<ScheduledMessage | null>(null);
 
@@ -548,31 +808,8 @@ export function ScheduleSendFeature() {
   const longPressTriggeredRef = useRef(false);
   const isDispatchingRef = useRef(false);
 
-  // Sync modal state when opened
-  useEffect(() => {
-    if (modal.open) {
-      setMessageText(modal.initialText);
-      setCustomMode(false);
-
-      const defaultDate = modal.editingMessage
-        ? new Date(modal.editingMessage.scheduledFor)
-        : new Date(Date.now() + 3600 * 1000);
-
-      const yyyy = defaultDate.getFullYear();
-      const mm = String(defaultDate.getMonth() + 1).padStart(2, '0');
-      const dd = String(defaultDate.getDate()).padStart(2, '0');
-      const hh = String(defaultDate.getHours()).padStart(2, '0');
-      const min = String(defaultDate.getMinutes()).padStart(2, '0');
-
-      setCustomDate(`${yyyy}-${mm}-${dd}`);
-      setCustomTime(`${hh}:${min}`);
-    }
-  }, [modal.open, modal.initialText, modal.editingMessage]);
-
   // Attach Long-Press and Right-Click listener to Google's Send button
   useEffect(() => {
-    if (!enabled) return;
-
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0 || getIsDispatchingNative()) return;
       const target = e.target as HTMLElement | null;
@@ -624,12 +861,16 @@ export function ScheduleSendFeature() {
     window.addEventListener('contextmenu', onContextMenu, true);
 
     return () => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
       window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('click', onClickCapture, true);
       window.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [enabled]);
+  }, []);
 
   // Main Dispatch Processor: handles due time, disconnection safety, stale review, and silent navigation
   const processDueMessage = async (due: ScheduledMessage) => {
@@ -753,8 +994,6 @@ export function ScheduleSendFeature() {
 
   // 1. Listen for dispatch triggers from background alarms (chrome.alarms)
   useEffect(() => {
-    if (!enabled) return;
-
     const onRuntimeMessage = (message: any, _sender: any, sendResponse: any) => {
       if (message?.type === 'PROTEXT_DISPATCH_SCHEDULED') {
         void checkAndDispatch(message.messageId);
@@ -773,12 +1012,10 @@ export function ScheduleSendFeature() {
         }
       } catch {}
     };
-  }, [enabled]);
+  }, []);
 
   // 2. React to chrome.storage changes automatically
   useEffect(() => {
-    if (!enabled) return;
-
     const onStorageChanged = (changes: any, areaName: string) => {
       if (areaName === 'local' && changes['scheduled_messages']) {
         void reloadScheduledMessages();
@@ -796,12 +1033,10 @@ export function ScheduleSendFeature() {
         }
       } catch {}
     };
-  }, [enabled]);
+  }, []);
 
   // 3. Fallback interval check to guarantee dispatch even if alarm was suppressed
   useEffect(() => {
-    if (!enabled) return;
-
     // Filter only active pending messages
     const activeMessages = scheduled.filter(m => m.status === 'scheduled' || m.status === 'delayed');
     if (activeMessages.length === 0) {
@@ -831,61 +1066,12 @@ export function ScheduleSendFeature() {
       clearTimeout(exactTimer);
       clearInterval(fallbackTimer);
     };
-  }, [enabled, scheduled]);
-
-  if (!enabled) return null;
-
-  const handleConfirmSchedule = async (timestamp: number) => {
-    const trimmed = messageText.trim();
-    if (!trimmed) return;
-
-    const convId = modal.editingMessage?.conversationId || getActiveConversationId();
-    const contactName = modal.editingMessage?.contactName || getActiveContactName();
-
-    if (!convId) {
-      showScheduleToast('Please open a conversation first');
-      return;
-    }
-
-    const msg: ScheduledMessage = {
-      id: modal.editingMessage?.id || `sched-${Date.now()}`,
-      conversationId: convId,
-      contactName,
-      text: trimmed,
-      scheduledFor: timestamp,
-      createdAt: modal.editingMessage?.createdAt || Date.now(),
-      status: 'scheduled'
-    };
-
-    await saveScheduledMessage(msg);
-    if (!modal.editingMessage) {
-      clearComposerText();
-    }
-    await reloadScheduledMessages();
-    closeScheduleModal();
-    showScheduleToast(`Scheduled for ${formatScheduledTimestamp(timestamp)}`);
-  };
-
-  const handleCustomSave = () => {
-    if (!customDate || !customTime) return;
-    const dt = new Date(`${customDate}T${customTime}`);
-    if (isNaN(dt.getTime())) return;
-    handleConfirmSchedule(dt.getTime());
-  };
-
-  const presets = getSmartPresets();
+  }, [scheduled]);
 
   return (
     <>
-      {/* Inline Scheduled Messages Queue above composer */}
-      <Slot
-        anchor={SEL.composeContainer}
-        position="before"
-        id="scheduled-messages-queue"
-        hostStyle="width: calc(100% - 60px); max-width: 975px; margin: 0 auto; display: block;"
-      >
-        <InlineScheduledQueue />
-      </Slot>
+      {/* Inline Scheduled Messages Queue above composer (only mounts Slot when conv has pending messages) */}
+      <InlineScheduledQueueHost scheduled={scheduled} />
 
       {/* Toast Notification */}
       {toast && (
@@ -902,7 +1088,7 @@ export function ScheduleSendFeature() {
       {staleReview && (
         <div
           data-testid="schedule-stale-review-modal"
-          className="fixed inset-0 z-[2147483646] flex items-center justify-center bg-black/65 backdrop-blur-xs font-sans text-xs"
+          className="fixed inset-0 z-[2147483646] pointer-events-auto flex items-center justify-center bg-black/65 backdrop-blur-xs font-sans text-xs"
           onClick={() => setStaleReview(null)}
         >
           <div
@@ -977,7 +1163,7 @@ export function ScheduleSendFeature() {
 
       {/* Due Scheduled Message Alert (when user was actively composing in another conversation) */}
       {dueAlert && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[2147483647] flex items-center gap-3 rounded-2xl border border-blue-500/50 bg-[#1b1c20] px-4 py-3 text-xs text-white shadow-2xl font-sans">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[2147483647] pointer-events-auto flex items-center gap-3 rounded-2xl border border-blue-500/50 bg-[#1b1c20] px-4 py-3 text-xs text-white shadow-2xl font-sans">
           <span className="text-lg">🕒</span>
           <div>
             <div className="font-bold text-blue-300">
@@ -1015,170 +1201,13 @@ export function ScheduleSendFeature() {
       )}
 
       {/* Android-Style "Schedule send" Modal */}
-      {modal.open && (
-        <div
-          data-testid="schedule-send-modal"
-          className="fixed inset-0 z-[2147483646] flex items-center justify-center bg-black/60 backdrop-blur-xs font-sans text-xs"
-          onClick={closeScheduleModal}
-          onKeyDown={e => e.stopPropagation()}
-        >
-          <div
-            className="w-[390px] max-w-[94vw] rounded-3xl border border-gray-700/80 bg-[#1e2025] text-gray-100 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Dialog Header */}
-            <div className="px-6 pt-5 pb-3 border-b border-gray-800">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                  <span className="text-blue-400">🕒</span>
-                  <span>{modal.editingMessage ? 'Update scheduled message' : 'Schedule send'}</span>
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeScheduleModal}
-                  className="cursor-pointer text-gray-400 hover:text-white text-sm px-1.5 py-0.5 rounded-lg hover:bg-white/10"
-                >
-                  ✕
-                </button>
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
-                <span>{getTimezoneLabel()}</span>
-                <span className="flex items-center gap-1.5 text-[10px]">
-                  <span
-                    className={`inline-block h-1.5 w-1.5 rounded-full ${
-                      isPhoneConnected ? 'bg-emerald-400' : 'bg-amber-400'
-                    }`}
-                  />
-                  <span className={isPhoneConnected ? 'text-emerald-300' : 'text-amber-300 font-medium'}>
-                    {isPhoneConnected ? 'Phone connected' : 'Phone offline'}
-                  </span>
-                </span>
-              </div>
-            </div>
-
-            {/* Editable Message Input Box */}
-            <div className="px-6 pt-3.5 pb-2">
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">
-                Message to {modal.editingMessage?.contactName || getActiveContactName()}
-              </label>
-              <textarea
-                data-testid="schedule-send-message-input"
-                value={messageText}
-                onChange={e => setMessageText(e.target.value)}
-                placeholder="Type message to schedule..."
-                rows={2}
-                autoFocus={!messageText}
-                className="w-full rounded-xl border border-gray-700 bg-gray-900/90 px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"
-              />
-            </div>
-
-            {/* Browser Alarms & Phone Connection Explainer */}
-            <div className="mx-6 mb-2 flex items-start gap-2.5 rounded-xl border border-blue-500/35 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200/90 leading-tight">
-              <span className="text-sm shrink-0">⏰</span>
-              <div>
-                <span className="font-semibold text-blue-100">Scheduled via Browser Alarms:</span>
-                <span className="text-blue-200/80 ml-1">
-                  Scheduled texts are backed by chrome.alarms. If your phone disconnects or PC sleeps, messages pause safely. Messages delayed &gt;10 mins will ask for your confirmation before sending.
-                </span>
-              </div>
-            </div>
-
-            {!customMode ? (
-              /* Android Preset List + Select Date & Time */
-              <div className="px-3 py-2 space-y-0.5">
-                {presets.map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid={`schedule-preset-${preset.id}`}
-                    disabled={!messageText.trim()}
-                    onClick={() => handleConfirmSchedule(preset.timestamp)}
-                    className="cursor-pointer w-full flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-white/8 disabled:opacity-40 disabled:cursor-not-allowed group"
-                  >
-                    <span className="text-xs font-medium text-gray-200 group-hover:text-white">
-                      {preset.label}
-                    </span>
-                    <span className="text-xs text-gray-400 group-hover:text-blue-300 font-medium">
-                      {preset.timeText}
-                    </span>
-                  </button>
-                ))}
-
-                <div className="my-1 border-t border-gray-800/80 mx-3" />
-
-                <button
-                  type="button"
-                  data-testid="schedule-custom-datetime-btn"
-                  onClick={() => setCustomMode(true)}
-                  className="cursor-pointer w-full flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-blue-500/15 text-blue-300"
-                >
-                  <span className="flex items-center gap-2.5 font-medium text-xs">
-                    <span>📅</span>
-                    <span>Select date and time</span>
-                  </span>
-                  <span className="text-gray-400">➔</span>
-                </button>
-              </div>
-            ) : (
-              /* Custom Date & Time Picker View */
-              <div className="px-6 py-3 space-y-3">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-medium text-gray-400 mb-1">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      data-testid="schedule-custom-date"
-                      value={customDate}
-                      onChange={e => setCustomDate(e.target.value)}
-                      className="w-full rounded-xl border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs text-white outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-medium text-gray-400 mb-1">
-                      Time
-                    </label>
-                    <input
-                      type="time"
-                      data-testid="schedule-custom-time"
-                      value={customTime}
-                      onChange={e => setCustomTime(e.target.value)}
-                      className="w-full rounded-xl border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs text-white outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-gray-800">
-                  <button
-                    type="button"
-                    onClick={() => setCustomMode(false)}
-                    className="cursor-pointer rounded-xl px-3 py-1.5 text-xs text-gray-400 hover:bg-white/10 hover:text-white"
-                  >
-                    ← Back to presets
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="schedule-custom-save-btn"
-                    disabled={!messageText.trim() || !customDate || !customTime}
-                    onClick={handleCustomSave}
-                    className="cursor-pointer rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 px-4 py-1.5 text-xs font-semibold text-white shadow"
-                  >
-                    Save & Schedule
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Footer Tip */}
-            <div className="bg-[#18191e] px-6 py-2.5 text-[10px] text-gray-500 flex items-center justify-between border-t border-gray-800/80">
-              <span>Tip: Long-press or right-click Send anytime</span>
-              <span>{scheduled.length} scheduled</span>
-            </div>
-          </div>
-        </div>
-      )}
+      {modal.open && <ScheduleSendModal modal={modal} scheduledCount={scheduled.length} />}
     </>
   );
+}
+
+export function ScheduleSendFeature() {
+  const enabled = useFeature('scheduleSend');
+  if (!enabled) return null;
+  return <ScheduleSendController />;
 }

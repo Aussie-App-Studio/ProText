@@ -28,6 +28,7 @@ async function syncAlarmsFromStorage(): Promise<void> {
     const activeMessages = list.filter(m => m.status === 'scheduled' || m.status === 'delayed');
 
     const existingAlarms = await chrome.alarms.getAll();
+    const existingByName = new Map(existingAlarms.map(a => [a.name, a]));
     const activeIds = new Set(activeMessages.map(m => m.id));
 
     // Clear stale alarms that are no longer pending
@@ -42,6 +43,10 @@ async function syncAlarmsFromStorage(): Promise<void> {
       // chrome.alarms accepts a future timestamp (in ms).
       // If the time has already passed or is within 500ms, fire almost immediately.
       const when = Math.max(Date.now() + 500, msg.scheduledFor);
+      const existing = existingByName.get(msg.id);
+      if (existing && Math.abs(existing.scheduledTime - when) < 1000) {
+        continue;
+      }
       chrome.alarms.create(msg.id, { when });
     }
   } catch (err) {

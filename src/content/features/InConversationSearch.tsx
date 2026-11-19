@@ -100,10 +100,7 @@ export function HeaderSearchButton() {
 }
 
 /** Floating In-Conversation Search Bar */
-export function InConversationSearchBar() {
-  const enabled = useFeature('inConversationSearch');
-  const isOpen = useConversationSearchOpen();
-
+function InConversationSearchBarInner() {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<HTMLElement[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -112,26 +109,20 @@ export function InConversationSearchBar() {
   // Clear highlights on unmount or close
   useEffect(() => {
     ensureSearchStyle();
-    if (!isOpen) {
-      clearHighlights();
-      setQuery('');
-      setMatches([]);
-      setActiveIndex(0);
-    } else {
-      setTimeout(() => inputRef.current?.focus(), 50);
-      const onGlobalEsc = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          closeConversationSearch();
-        }
-      };
-      window.addEventListener('keydown', onGlobalEsc, true);
-      return () => window.removeEventListener('keydown', onGlobalEsc, true);
-    }
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
+    const onGlobalEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeConversationSearch();
+      }
+    };
+    window.addEventListener('keydown', onGlobalEsc, true);
     return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onGlobalEsc, true);
       clearHighlights();
     };
-  }, [isOpen]);
+  }, []);
 
   // Clean highlights when navigating away or switching conversations
   useEffect(() => {
@@ -147,7 +138,7 @@ export function InConversationSearchBar() {
   // Perform search & highlight (debounced by 120ms while typing to avoid full-DOM TreeWalker churn on every keystroke)
   useEffect(() => {
     const q = query.trim().toLowerCase();
-    if (!q || !isOpen) {
+    if (!q) {
       clearHighlights();
       setMatches([]);
       setActiveIndex(0);
@@ -216,7 +207,7 @@ export function InConversationSearchBar() {
     }, 120);
 
     return () => window.clearTimeout(timer);
-  }, [query, isOpen]);
+  }, [query]);
 
   const goToNext = () => {
     if (matches.length === 0) return;
@@ -246,8 +237,6 @@ export function InConversationSearchBar() {
       closeConversationSearch();
     }
   };
-
-  if (!enabled || !isOpen) return null;
 
   return (
     <div className="fixed top-16 right-8 z-[2147483640] pointer-events-auto flex items-center gap-2 rounded-xl border border-gray-700/80 bg-[#1e2025]/95 p-2 shadow-2xl backdrop-blur-md text-xs text-gray-200 animate-in fade-in zoom-in-95 duration-100 font-sans">
@@ -311,4 +300,11 @@ export function InConversationSearchBar() {
       </div>
     </div>
   );
+}
+
+export function InConversationSearchBar() {
+  const enabled = useFeature('inConversationSearch');
+  const isOpen = useConversationSearchOpen();
+  if (!enabled || !isOpen) return null;
+  return <InConversationSearchBarInner />;
 }

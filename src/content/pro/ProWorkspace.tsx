@@ -36,10 +36,31 @@ export function useProWorkspaceStore() {
   return useSyncExternalStore(subscribePro, getProSnapshot);
 }
 
-/** Injected into Google Messages top header bar */
-export function ProButton() {
+/** Button UI shared by TopHeaderBar and ProButton */
+export function ProButtonInner() {
   const { state } = useDispatcherStore();
 
+  return (
+    <button
+      onClick={openProWorkspace}
+      title="Group Texting, Announcements, Templates & Auto-Replies"
+      className={`cursor-pointer flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors shadow-xs ${
+        state === 'running'
+          ? 'border-[#004a77] bg-[#004a77] text-[#c2e7ff] animate-pulse'
+          : 'border-[#dadce0]/12 bg-[#303134] text-[#e8eaed] hover:bg-[#3c4043]'
+      }`}
+    >
+      <CampaignIcon size={16} className="text-[#a8c7fa]" />
+      <span>Group Messages</span>
+      {state === 'running' && (
+        <span className="h-2 w-2 rounded-full bg-[#a8c7fa] animate-ping ml-0.5" />
+      )}
+    </button>
+  );
+}
+
+/** Injected into Google Messages top header bar */
+export function ProButton() {
   return (
     <Slot
       anchor={SEL.accountSwitcher}
@@ -47,54 +68,29 @@ export function ProButton() {
       id="pro-button"
       hostStyle="display:flex;align-items:center;margin-right:6px;"
     >
-      <button
-        onClick={openProWorkspace}
-        title="Group Texting, Announcements, Templates & Auto-Replies"
-        className={`cursor-pointer flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors shadow-xs ${
-          state === 'running'
-            ? 'border-[#004a77] bg-[#004a77] text-[#c2e7ff] animate-pulse'
-            : 'border-[#dadce0]/12 bg-[#303134] text-[#e8eaed] hover:bg-[#3c4043]'
-        }`}
-      >
-        <CampaignIcon size={16} className="text-[#a8c7fa]" />
-        <span>Group Messages</span>
-        {state === 'running' && (
-          <span className="h-2 w-2 rounded-full bg-[#a8c7fa] animate-ping ml-0.5" />
-        )}
-      </button>
+      <ProButtonInner />
     </Slot>
   );
 }
 
 type ProTab = 'dispatcher' | 'groups' | 'templates' | 'history' | 'clicktochat' | 'autoresponder';
 
-export function ProWorkspaceModal() {
-  const open = useProWorkspaceStore();
+function ProWorkspaceModalInner() {
   const [activeTab, setActiveTab] = useState<ProTab>('dispatcher');
   const [selectedGroupForDispatcher, setSelectedGroupForDispatcher] = useState<ContactGroup | null>(null);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
 
-  const reloadTemplates = async () => {
-    const list = await getTemplates();
-    setTemplates(list);
-  };
+  useEffect(() => {
+    void getTemplates().then(setTemplates);
+  }, []);
 
   useEffect(() => {
-    if (open) {
-      reloadTemplates();
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeProWorkspace();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-
-  if (!open) return null;
+  }, []);
 
   return (
     <div
@@ -250,4 +246,10 @@ export function ProWorkspaceModal() {
       </div>
     </div>
   );
+}
+
+export function ProWorkspaceModal() {
+  const open = useProWorkspaceStore();
+  if (!open) return null;
+  return <ProWorkspaceModalInner />;
 }

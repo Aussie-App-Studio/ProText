@@ -98,43 +98,35 @@ export function HeaderMediaButton() {
 }
 
 /** Right-side slide-over drawer */
-export function SharedMediaDrawer() {
-  const enabled = useFeature('sharedMediaDrawer');
-  const { isOpen, close } = useSharedMediaDrawer();
+function SharedMediaDrawerInner() {
   const [activeTab, setActiveTab] = useState<'links' | 'photos'>('links');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
-  const data = useMemo(() => {
-    if (!isOpen) return { contactName: '', links: [], images: [] };
-    return scanSharedMedia();
-  }, [isOpen]);
+  const data = useMemo(() => scanSharedMedia(), []);
 
   // Set default tab based on what's available
   useEffect(() => {
-    if (isOpen) {
-      if (data.images.length > 0 && data.links.length === 0) {
-        setActiveTab('photos');
-      } else {
-        setActiveTab('links');
-      }
+    if (data.images.length > 0 && data.links.length === 0) {
+      setActiveTab('photos');
+    } else {
+      setActiveTab('links');
     }
-  }, [isOpen, data.images.length, data.links.length]);
+  }, [data.images.length, data.links.length]);
 
   // Handle Escape
   useEffect(() => {
-    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewImage) setPreviewImage(null);
-        else close();
+        else closeSharedMediaDrawer();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [isOpen, close, previewImage]);
+  }, [previewImage]);
 
-  if (!enabled || !isOpen) return null;
+  const close = closeSharedMediaDrawer;
 
   const handleCopy = async (url: string) => {
     await navigator.clipboard.writeText(url);
@@ -298,7 +290,7 @@ export function SharedMediaDrawer() {
       {/* Lightbox Modal */}
       {previewImage && (
         <div
-          className="fixed inset-0 z-[2147483648] bg-black/90 flex flex-col items-center justify-center p-4 animate-in fade-in duration-100"
+          className="fixed inset-0 z-[2147483648] pointer-events-auto bg-black/90 flex flex-col items-center justify-center p-4 animate-in fade-in duration-100"
           onClick={() => setPreviewImage(null)}
         >
           <div className="max-w-[90vw] max-h-[85vh] relative flex flex-col items-center">
@@ -330,4 +322,11 @@ export function SharedMediaDrawer() {
       )}
     </>
   );
+}
+
+export function SharedMediaDrawer() {
+  const enabled = useFeature('sharedMediaDrawer');
+  const { isOpen } = useSharedMediaDrawer();
+  if (!enabled || !isOpen) return null;
+  return <SharedMediaDrawerInner />;
 }

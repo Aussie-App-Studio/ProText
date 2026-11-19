@@ -26,16 +26,24 @@ function notifyTabs() {
   tabListeners.forEach(l => l());
 }
 
+let tabsLoadRequested = false;
+
 async function reloadTabs() {
+  tabsLoadRequested = true;
   const allTabs = await getSmartTabs();
   tabsCache = allTabs.filter(t => t.id !== 'saved');
   tabsLoaded = true;
   notifyTabs();
 }
 
-reloadTabs();
+function ensureTabsLoaded() {
+  if (!tabsLoadRequested) {
+    void reloadTabs();
+  }
+}
 
 const subscribeTabs = (cb: () => void) => {
+  ensureTabsLoaded();
   tabListeners.add(cb);
   return () => tabListeners.delete(cb);
 };

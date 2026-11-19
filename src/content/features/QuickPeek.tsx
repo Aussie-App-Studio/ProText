@@ -75,105 +75,24 @@ function useThreadRecorder(enabled: boolean) {
   }, [enabled, messagesList]);
 }
 
-export function QuickPeek() {
-  const enabled = useFeature('quickPeek');
+function QuickPeekPopover({
+  target,
+  thread,
+  onMouseEnter,
+  onMouseLeave
+}: {
+  target: PeekTarget;
+  thread: CachedThread | null;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+}) {
   const palette = useThemePalette();
-  useThreadRecorder(enabled);
-
-  const [target, setTarget] = useState<PeekTarget | null>(null);
-  const [thread, setThread] = useState<CachedThread | null>(null);
-  const hoverTimer = useRef<number | null>(null);
-  const closeTimer = useRef<number | null>(null);
-  const modalHovered = useRef(false);
-
-  useEffect(() => {
-    if (!enabled) {
-      setTarget(null);
-      return;
-    }
-
-    const onMouseOver = (e: MouseEvent) => {
-      const targetEl = e.target as HTMLElement | null;
-      const item = targetEl?.closest('mws-conversation-list-item');
-      if (!item) return;
-
-      const link = item.querySelector('a[data-e2e-conversation]');
-      if (!link) return;
-
-      const href = link.getAttribute('href') || '';
-      const match = href.match(/\/conversations\/([^/?#]+)/);
-      if (!match) return;
-
-      const conversationId = match[1];
-      const name = item.querySelector('[data-e2e-conversation-name]')?.textContent?.trim() || 'Conversation';
-      const snippet = item.querySelector('[data-e2e-conversation-snippet]')?.textContent?.trim() || '';
-      const rawTime = item.querySelector('mws-relative-timestamp')?.textContent?.trim() || '';
-      // Clean up duplicate concatenated day labels e.g. "SundaySun" -> "Sun"
-      const time = rawTime.length > 8 ? rawTime.slice(0, Math.ceil(rawTime.length / 2)).trim() : rawTime;
-
-      if (closeTimer.current) {
-        window.clearTimeout(closeTimer.current);
-        closeTimer.current = null;
-      }
-
-      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
-
-      hoverTimer.current = window.setTimeout(async () => {
-        const rect = item.getBoundingClientRect();
-        // Position right next to the conversation list item
-        const top = Math.max(70, Math.min(window.innerHeight - 420, rect.top));
-        const left = rect.right + 8;
-
-        setTarget({ conversationId, name, snippet, time, top, left });
-        const cached = await getThreadHistory(conversationId);
-        setThread(cached || null);
-      }, 300);
-    };
-
-    const onMouseOut = (e: MouseEvent) => {
-      const related = e.relatedTarget as HTMLElement | null;
-      if (related?.closest('mws-conversation-list-item')) return;
-
-      if (hoverTimer.current) {
-        window.clearTimeout(hoverTimer.current);
-        hoverTimer.current = null;
-      }
-
-      closeTimer.current = window.setTimeout(() => {
-        if (!modalHovered.current) {
-          setTarget(null);
-          setThread(null);
-        }
-      }, 200);
-    };
-
-    const list = document.querySelector('mws-conversations-list') || document.body;
-    list.addEventListener('mouseover', onMouseOver as EventListener);
-    list.addEventListener('mouseout', onMouseOut as EventListener);
-
-    return () => {
-      list.removeEventListener('mouseover', onMouseOver as EventListener);
-      list.removeEventListener('mouseout', onMouseOut as EventListener);
-      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
-      if (closeTimer.current) window.clearTimeout(closeTimer.current);
-    };
-  }, [enabled]);
-
-  if (!enabled || !target) return null;
-
   const messages = thread?.messages ? thread.messages.slice(-10) : [];
 
   return (
     <div
-      onMouseEnter={() => {
-        modalHovered.current = true;
-        if (closeTimer.current) window.clearTimeout(closeTimer.current);
-      }}
-      onMouseLeave={() => {
-        modalHovered.current = false;
-        setTarget(null);
-        setThread(null);
-      }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       style={{
         top: `${target.top}px`,
         left: `${target.left}px`,
@@ -279,4 +198,116 @@ export function QuickPeek() {
       </div>
     </div>
   );
+}
+
+function QuickPeekInner() {
+  useThreadRecorder(true);
+
+  const list = useAnchor(SEL.conversationsList);
+  const [target, setTarget] = useState<PeekTarget | null>(null);
+  const [thread, setThread] = useState<CachedThread | null>(null);
+  const hoverTimer = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
+  const modalHovered = useRef(false);
+  const hoveredItemRef = useRef<Element | null>(null);
+
+  useEffect(() => {
+    if (!list) return;
+
+    const onMouseOver = (e: MouseEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      const item = targetEl?.closest('mws-conversation-list-item');
+      if (!item) return;
+
+      if (closeTimer.current) {
+        window.clearTimeout(closeTimer.current);
+        closeTimer.current = null;
+      }
+
+      if (item === hoveredItemRef.current) return;
+      hoveredItemRef.current = item;
+
+      const link = item.querySelector('a[data-e2e-conversation]');
+      if (!link) return;
+
+      const href = link.getAttribute('href') || '';
+      const match = href.match(/\/conversations\/([^/?#]+)/);
+      if (!match) return;
+
+      const conversationId = match[1];
+      const name = item.querySelector('[data-e2e-conversation-name]')?.textContent?.trim() || 'Conversation';
+      const snippet = item.querySelector('[data-e2e-conversation-snippet]')?.textContent?.trim() || '';
+      const rawTime = item.querySelector('mws-relative-timestamp')?.textContent?.trim() || '';
+      // Clean up duplicate concatenated day labels e.g. "SundaySun" -> "Sun"
+      const time = rawTime.length > 8 ? rawTime.slice(0, Math.ceil(rawTime.length / 2)).trim() : rawTime;
+
+      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+
+      hoverTimer.current = window.setTimeout(async () => {
+        const rect = item.getBoundingClientRect();
+        // Position right next to the conversation list item
+        const top = Math.max(70, Math.min(window.innerHeight - 420, rect.top));
+        const left = rect.right + 8;
+
+        setTarget({ conversationId, name, snippet, time, top, left });
+        const cached = await getThreadHistory(conversationId);
+        setThread(cached || null);
+      }, 300);
+    };
+
+    const onMouseOut = (e: MouseEvent) => {
+      const related = e.relatedTarget as HTMLElement | null;
+      const relatedItem = related?.closest('mws-conversation-list-item') ?? null;
+      if (relatedItem) return;
+
+      hoveredItemRef.current = null;
+
+      if (hoverTimer.current) {
+        window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = null;
+      }
+
+      closeTimer.current = window.setTimeout(() => {
+        if (!modalHovered.current) {
+          setTarget(null);
+          setThread(null);
+        }
+      }, 200);
+    };
+
+    list.addEventListener('mouseover', onMouseOver as EventListener);
+    list.addEventListener('mouseout', onMouseOut as EventListener);
+
+    return () => {
+      list.removeEventListener('mouseover', onMouseOver as EventListener);
+      list.removeEventListener('mouseout', onMouseOut as EventListener);
+      hoveredItemRef.current = null;
+      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+      if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    };
+  }, [list]);
+
+  if (!target) return null;
+
+  return (
+    <QuickPeekPopover
+      target={target}
+      thread={thread}
+      onMouseEnter={() => {
+        modalHovered.current = true;
+        if (closeTimer.current) window.clearTimeout(closeTimer.current);
+      }}
+      onMouseLeave={() => {
+        modalHovered.current = false;
+        setTarget(null);
+        setThread(null);
+      }}
+    />
+  );
+}
+
+export function QuickPeek() {
+  const enabled = useFeature('quickPeek');
+  if (!enabled) return null;
+  return <QuickPeekInner />;
 }

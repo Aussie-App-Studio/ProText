@@ -9,16 +9,24 @@ function notify() {
   listeners.forEach(l => l());
 }
 
+let templatesLoadRequested = false;
+
 export async function reloadTemplates(): Promise<MessageTemplate[]> {
+  templatesLoadRequested = true;
   templatesCache = await getTemplates();
   templatesLoaded = true;
   notify();
   return templatesCache;
 }
 
-reloadTemplates();
+function ensureTemplatesLoaded() {
+  if (!templatesLoadRequested) {
+    void reloadTemplates();
+  }
+}
 
 const subscribeTemplates = (cb: () => void) => {
+  ensureTemplatesLoaded();
   listeners.add(cb);
   return () => listeners.delete(cb);
 };

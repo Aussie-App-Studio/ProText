@@ -206,8 +206,6 @@ export function dispatchNativeMessage(
       !sendBtn.classList.contains('mat-mdc-button-disabled') &&
       sendBtn.getAttribute('aria-disabled') !== 'true';
 
-    console.log('[dispatchNativeMessage] ' + JSON.stringify({ attempts, isReady, sendBtn: !!sendBtn, disabled: sendBtn?.disabled, hasDisabledClass: sendBtn?.classList.contains('mat-mdc-button-disabled'), ariaDisabled: sendBtn?.getAttribute('aria-disabled') }));
-
     if (isReady && sendBtn) {
       // Final check immediately before dispatch
       if (expectedConversationId && getActiveConversationIdFromUrl() !== expectedConversationId) {
@@ -302,8 +300,7 @@ export interface PendingBufferedMessage {
   pausedForSwitch?: boolean;
 }
 
-export function UndoSendBuffer() {
-  const enabled = useFeature('undoSend');
+function UndoSendBufferInner() {
   const defaultDelay = useUndoSendDelay();
   const [queue, setQueue] = useState<PendingBufferedMessage[]>([]);
   const [secondsLeft, setSecondsLeft] = useState<number>(defaultDelay);
@@ -443,13 +440,6 @@ export function UndoSendBuffer() {
 
   // Intercept Enter key, Send button click, and mid-dispatch sidebar navigation
   useEffect(() => {
-    if (!enabled) {
-      clearTimers();
-      queueRef.current = [];
-      setQueue([]);
-      return;
-    }
-
     const startBuffer = (text: string) => {
       const conversationId = getActiveConversationIdFromUrl();
       const contactName = getActiveHeaderContactName();
@@ -561,9 +551,9 @@ export function UndoSendBuffer() {
       window.removeEventListener('click', handleClickCapture, true);
       clearTimers();
     };
-  }, [enabled]);
+  }, []);
 
-  if (!enabled || queue.length === 0) return null;
+  if (queue.length === 0) return null;
 
   const isPaused = queue.some(q => q.pausedForSwitch);
   const allSameContact = queue.every(q => q.contactName === queue[0].contactName);
@@ -635,4 +625,10 @@ export function UndoSendBuffer() {
       </div>
     </div>
   );
+}
+
+export function UndoSendBuffer() {
+  const enabled = useFeature('undoSend');
+  if (!enabled) return null;
+  return <UndoSendBufferInner />;
 }

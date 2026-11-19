@@ -98,6 +98,7 @@ export type FeatureId =
   | 'slashCommands'
   | 'smartTabs'
   | 'quickSwitcher'
+  | 'instantContactSearch'
   | 'inConversationSearch'
   | 'quickPeek'
   | 'crmAliases'
@@ -166,6 +167,12 @@ export const FEATURES: readonly FeatureDefinition[] = [
     label: 'Quick Switcher (Ctrl + K)',
     description: 'Press Ctrl+K (or Cmd+K) anywhere to instantly jump to any person, conversation, smart folder, or action.',
     shortcut: 'Ctrl + K'
+  },
+  {
+    id: 'instantContactSearch',
+    category: 'organization',
+    label: 'Instant Contact Search Fix',
+    description: 'Fixes Google Messages\' Start Chat search so individual contacts & 1:1 chats appear instantly at the top (above group chats) without needing to delete and re-type.'
   },
   {
     id: 'inConversationSearch',
@@ -315,11 +322,25 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
   });
 }
 
+const getSnapshotLoaded = () => state.loaded;
+const getSnapshotSettingsOpen = () => state.settingsOpen;
+const getSnapshotFullSettingsOpen = () => state.fullSettingsOpen;
+const getSnapshotSettingsIntroOpen = () => state.settingsIntroOpen;
+const getSnapshotPillVisible = () => state.mPlusPillVisible;
+const getSnapshotHasSeenIntro = () => state.hasSeenSettingsIntro;
+const getSnapshotUndoDelay = () => state.undoSendDelay ?? DEFAULT_UNDO_DELAY;
+
 export const useStore = () => useSyncExternalStore(subscribe, snapshot);
+export const useStoreLoaded = (): boolean => useSyncExternalStore(subscribe, getSnapshotLoaded);
+export const useSettingsOpen = (): boolean => useSyncExternalStore(subscribe, getSnapshotSettingsOpen);
+export const useFullSettingsOpen = (): boolean => useSyncExternalStore(subscribe, getSnapshotFullSettingsOpen);
+export const useSettingsIntroOpen = (): boolean => useSyncExternalStore(subscribe, getSnapshotSettingsIntroOpen);
+export const useMPlusPillVisible = (): boolean => useSyncExternalStore(subscribe, getSnapshotPillVisible);
+export const useHasSeenSettingsIntro = (): boolean => useSyncExternalStore(subscribe, getSnapshotHasSeenIntro);
 
 /** Features default to ON until the user switches them off. */
 export function useFeature(id: FeatureId): boolean {
-  return useStore().flags[id] ?? true;
+  return useSyncExternalStore(subscribe, () => state.flags[id] ?? true);
 }
 
 export function setFeature(id: FeatureId, on: boolean) {
@@ -330,7 +351,7 @@ export function setFeature(id: FeatureId, on: boolean) {
 
 /** Configured delay in seconds for the Undo Send buffer before sending */
 export function useUndoSendDelay(): number {
-  return useStore().undoSendDelay ?? DEFAULT_UNDO_DELAY;
+  return useSyncExternalStore(subscribe, getSnapshotUndoDelay);
 }
 
 export async function setUndoSendDelay(seconds: number) {

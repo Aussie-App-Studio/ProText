@@ -1,6 +1,6 @@
-import { SettingsButton, SettingsModal, SettingsIntroModal } from './settings/Settings';
+import { SettingsModal, SettingsIntroModal } from './settings/Settings';
 import { FullSettingsPage } from './settings/FullSettingsPage';
-import { useFeature, useStore } from './settings/store';
+import { useFeature, useStoreLoaded } from './settings/store';
 import { ResizableInput } from './features/ResizableInput';
 import { QuickEmojiBar } from './features/QuickEmojiBar';
 import { SmartTabs } from './features/SmartTabs';
@@ -9,10 +9,12 @@ import { CrmNotes } from './features/CrmNotes';
 import { FollowUpFeature } from './features/FollowUp';
 import { ContactNameResolverFeature } from './features/ContactNameResolver';
 import { QuickPeek } from './features/QuickPeek';
-import { useThemeEngine } from './features/ThemeEngine';
-import { ProButton, ProWorkspaceModal } from './pro/ProWorkspace';
-import { PrivacyShieldButton, PrivacyShieldToast } from './features/PrivacyShield';
+import './features/ThemeEngine';
+import { ProWorkspaceModal } from './pro/ProWorkspace';
+import { PrivacyShieldToast } from './features/PrivacyShield';
+import { TopHeaderBar } from './features/TopHeaderBar';
 import { QuickSwitcher } from './features/QuickSwitcher';
+import { InstantContactSearch } from './features/InstantContactSearch';
 import { InConversationSearchBar } from './features/InConversationSearch';
 import { ConversationExporterModal } from './features/ConversationExporter';
 import { SharedMediaDrawer } from './features/SharedMediaDrawer';
@@ -25,25 +27,18 @@ import { ScheduleSendFeature } from './features/ScheduleSend';
 function ProWorkspaceRoot() {
   const enabled = useFeature('proCampaigns');
   if (!enabled) return null;
-  return (
-    <>
-      <ProButton />
-      <ProWorkspaceModal />
-    </>
-  );
+  return <ProWorkspaceModal />;
 }
 
 export function App() {
-  const { loaded } = useStore();
-  useThemeEngine(); // Initialize and apply saved theme
+  const loaded = useStoreLoaded();
 
   return (
     <>
-      <SettingsButton />
+      <TopHeaderBar loaded={loaded} />
       <SettingsIntroModal />
       <SettingsModal />
       <FullSettingsPage />
-      <PrivacyShieldButton />
       <PrivacyShieldToast />
       <QuickSwitcher />
       <InConversationSearchBar />
@@ -56,6 +51,7 @@ export function App() {
       {loaded && <ProWorkspaceRoot />}
       {/* Wait for saved flags so a disabled feature never flashes on at startup. */}
       {loaded && <SmartTabs />}
+      {loaded && <InstantContactSearch />}
       {loaded && <ConversationHeaderToolbar />}
       {loaded && <CrmAlias />}
       {loaded && <CrmNotes />}

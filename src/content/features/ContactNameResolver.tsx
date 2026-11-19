@@ -20,40 +20,62 @@ function notifyContacts() {
   listeners.forEach(l => l());
 }
 
+let contactsLoadRequested = false;
+
 export async function reloadContacts(): Promise<Record<string, StoredContact>> {
+  contactsLoadRequested = true;
   contactsCache = await getAllStoredContacts();
   contactsLoaded = true;
   notifyContacts();
   return contactsCache;
 }
 
-reloadContacts();
+function ensureContactsLoaded() {
+  if (!contactsLoadRequested) {
+    void reloadContacts();
+  }
+}
 
 const subscribeContacts = (cb: () => void) => {
+  ensureContactsLoaded();
   listeners.add(cb);
   return () => listeners.delete(cb);
 };
 const getContactsSnapshot = () => contactsCache;
 
+export function lookupContactInMap(
+  contacts: Record<string, StoredContact>,
+  rawPhone: string
+): StoredContact | undefined {
+  const key = toPhoneKey(rawPhone);
+  if (!key) return undefined;
+  return contacts[key];
+}
+
+export async function saveContactAndReload(contact: {
+  phone: string;
+  name: string;
+  email?: string;
+  notes?: string;
+}) {
+  const res = await saveStoredContact({
+    ...contact,
+    source: 'manual'
+  });
+  await reloadContacts();
+  return res;
+}
+
 export function useContactsDirectory() {
   const contacts = useSyncExternalStore(subscribeContacts, getContactsSnapshot);
 
-  const lookup = (rawPhone: string): StoredContact | undefined => {
-    const key = toPhoneKey(rawPhone);
-    if (!key) return undefined;
-    return contacts[key];
+  return {
+    contacts,
+    loaded: contactsLoaded,
+    lookup: (rawPhone: string) => lookupContactInMap(contacts, rawPhone),
+    save: saveContactAndReload,
+    reload: reloadContacts
   };
-
-  const save = async (contact: { phone: string; name: string; email?: string; notes?: string }) => {
-    const res = await saveStoredContact({
-      ...contact,
-      source: 'manual'
-    });
-    await reloadContacts();
-    return res;
-  };
-
-  return { contacts, loaded: contactsLoaded, lookup, save, reload: reloadContacts };
 }
 
 /** Opens Google Contacts new contact page with prefilled parameters */
@@ -260,7 +282,7 @@ export function HeaderNameEditor() {
 
 /** Sidebar enhancer: replaces raw phone numbers with real names in conversation list */
 function SidebarNameResolver() {
-  const { lookup, contacts } = useContactsDirectory();
+  const { contacts } = useContactsDirectory();
 
   useEffect(() => {
     const hasContacts = Object.keys(contacts).length > 0;
@@ -278,7 +300,7 @@ function SidebarNameResolver() {
         const textToCheck = originalPhone || currentText;
 
         if (looksLikePhone(textToCheck)) {
-          const contact = lookup(textToCheck);
+          const contact = lookupContactInMap(contacts, textToCheck);
           if (contact) {
             if (!originalPhone) {
               nameSpan.setAttribute('data-mp-original-phone', currentText);
@@ -318,7 +340,7 @@ function SidebarNameResolver() {
       });
       document.querySelectorAll('.mp-contact-subphone').forEach(el => el.remove());
     };
-  }, [contacts, lookup]);
+  }, [contacts]);
 
   return null;
 }

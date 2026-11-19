@@ -116,30 +116,24 @@ export function HeaderExportButton() {
 }
 
 /** Printable and exportable modal dialog */
-export function ConversationExporterModal() {
-  const enabled = useFeature('conversationExporter');
-  const { isOpen, close } = useConversationExporter();
+function ConversationExporterModalInner() {
   const [copied, setCopied] = useState(false);
 
-  const data = useMemo(() => {
-    if (!isOpen) return { contactName: '', phone: undefined, items: [] };
-    return extractTranscript();
-  }, [isOpen]);
+  const data = useMemo(() => extractTranscript(), []);
 
   // Handle Escape to close
   useEffect(() => {
-    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        close();
+        closeConversationExporter();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [isOpen, close]);
+  }, []);
 
-  if (!enabled || !isOpen) return null;
+  const close = closeConversationExporter;
 
   const exportDate = new Date().toLocaleString(undefined, {
     dateStyle: 'medium',
@@ -413,4 +407,11 @@ export function ConversationExporterModal() {
       </div>
     </div>
   );
+}
+
+export function ConversationExporterModal() {
+  const enabled = useFeature('conversationExporter');
+  const { isOpen } = useConversationExporter();
+  if (!enabled || !isOpen) return null;
+  return <ConversationExporterModalInner />;
 }

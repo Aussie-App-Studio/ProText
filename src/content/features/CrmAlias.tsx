@@ -15,15 +15,23 @@ function notifyAliases() {
   aliasListeners.forEach(l => l());
 }
 
+let aliasesLoadRequested = false;
+
 export async function reloadAliases() {
+  aliasesLoadRequested = true;
   aliasesCache = await getAllAliases();
   aliasesLoaded = true;
   notifyAliases();
 }
 
-reloadAliases();
+function ensureAliasesLoaded() {
+  if (!aliasesLoadRequested) {
+    void reloadAliases();
+  }
+}
 
 const subscribeAliases = (cb: () => void) => {
+  ensureAliasesLoaded();
   aliasListeners.add(cb);
   return () => aliasListeners.delete(cb);
 };
@@ -37,22 +45,17 @@ export function useAliases() {
   return { aliases, loaded: aliasesLoaded, reload: reloadAliases };
 }
 
-/** Injected under / next to the conversation title in the header */
-export function HeaderAliasBadge() {
-  const enabled = useFeature('crmAliases');
-  const conversationId = useActiveConversationId();
+function HeaderAliasBadgeInner({ conversationId }: { conversationId: string }) {
   const { aliases, reload } = useAliases();
   const [editing, setEditing] = useState(false);
   const [inputVal, setInputVal] = useState('');
 
-  const currentAlias = conversationId ? aliases[conversationId] || '' : '';
+  const currentAlias = aliases[conversationId] || '';
 
   useEffect(() => {
     setInputVal(currentAlias);
     setEditing(false);
   }, [conversationId, currentAlias]);
-
-  if (!enabled || !conversationId) return null;
 
   const handleSave = async () => {
     await saveAlias(conversationId, inputVal);
@@ -122,6 +125,14 @@ export function HeaderAliasBadge() {
       )}
     </div>
   );
+}
+
+/** Injected under / next to the conversation title in the header */
+export function HeaderAliasBadge() {
+  const enabled = useFeature('crmAliases');
+  const conversationId = useActiveConversationId();
+  if (!enabled || !conversationId) return null;
+  return <HeaderAliasBadgeInner conversationId={conversationId} />;
 }
 
 /** Sidebar enhancer: decorates conversation list items with alias tags */

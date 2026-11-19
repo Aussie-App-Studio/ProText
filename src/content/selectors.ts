@@ -27,6 +27,11 @@ export const SEL = {
   messageCore: '[data-e2e-message-wrapper-core]', // data-e2e-message-id, data-e2e-message-outgoing="true|false"
   messageText: '[data-e2e-text-message-content]',
 
+  // Start chat / New conversation search
+  newConversationContainer: 'mw-new-conversation-container',
+  contactSearchInput: 'mw-new-conversation-container input[data-e2e-contact-input]',
+  contactsList: 'mw-new-conversation-container mw-contacts-list',
+
   // Composer
   compose: 'mws-message-compose',
   composeContainer: 'mws-message-compose .compose-container',

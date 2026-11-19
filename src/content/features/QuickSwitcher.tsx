@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFeature, openSettings, PROTEXT_FEEDBACK_URL } from '../settings/store';
 import { openProWorkspace } from '../pro/ProWorkspace';
-import { usePrivacyShield } from './PrivacyShield';
-import { getAllStoredContacts, type StoredContact } from '../db';
+import { togglePrivacyShield } from './PrivacyShield';
+import { useContactsDirectory } from './ContactNameResolver';
 import { setActiveTab } from './SmartTabs';
 import { useThemeMode } from './ThemeEngine';
 
@@ -25,71 +25,36 @@ interface PaletteItem {
   action: () => void;
 }
 
-export function QuickSwitcher() {
-  const enabled = useFeature('quickSwitcher');
+function QuickSwitcherModal({ onClose }: { onClose: () => void }) {
   const themeMode = useThemeMode();
   const isLight = themeMode === 'light';
-  const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [storedContacts, setStoredContacts] = useState<StoredContact[]>([]);
+  const { contacts: contactsMap } = useContactsDirectory();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const { toggleShield } = usePrivacyShield();
+  const storedContacts = useMemo(() => Object.values(contactsMap), [contactsMap]);
 
-  // Load stored contacts when palette opens
+  // Focus input on mount
   useEffect(() => {
-    if (isOpen) {
-      getAllStoredContacts()
-        .then(dict => setStoredContacts(Object.values(dict)))
-        .catch(() => {});
-    }
-  }, [isOpen]);
-
-  // Global Ctrl + K / Cmd + K listener
-  useEffect(() => {
-    if (!enabled) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Ctrl + K or Cmd + K (or Ctrl + /)
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK' || e.key === '/')) {
-        e.preventDefault();
-        setIsOpen(prev => !prev);
-      } else if (e.key === 'Escape' && isOpen) {
-        e.preventDefault();
-        setIsOpen(false);
+    const focusInput = () => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.select();
       }
     };
+    requestAnimationFrame(focusInput);
+    const t1 = setTimeout(focusInput, 30);
+    const t2 = setTimeout(focusInput, 100);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, []);
 
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [enabled, isOpen]);
-
-  // Focus input on open & reset selection
-  useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setSelectedIndex(0);
-      const focusInput = () => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-          inputRef.current.select();
-        }
-      };
-      requestAnimationFrame(focusInput);
-      const t1 = setTimeout(focusInput, 30);
-      const t2 = setTimeout(focusInput, 100);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
-    }
-  }, [isOpen]);
-
-  // Gather live conversation items from the DOM
+  // Gather live conversation items from the DOM when opened
   const domConversations = useMemo<ConversationItem[]>(() => {
-    if (!isOpen) return [];
     const elements = Array.from(document.querySelectorAll('mws-conversation-list-item'));
     return elements.map(item => {
       const link = item.querySelector('a');
@@ -108,7 +73,7 @@ export function QuickSwitcher() {
         unread: isUnread
       };
     }).filter(c => !!c.href);
-  }, [isOpen]);
+  }, []);
 
   // Build searchable items
   const items = useMemo<PaletteItem[]>(() => {
@@ -136,7 +101,7 @@ export function QuickSwitcher() {
             } else {
               window.location.href = c.href;
             }
-            setIsOpen(false);
+            onClose();
           }
         });
       }
@@ -186,7 +151,7 @@ export function QuickSwitcher() {
                   }
                 }, 400);
               }
-              setIsOpen(false);
+              onClose();
             }
           });
         }
@@ -213,7 +178,7 @@ export function QuickSwitcher() {
           icon: t.icon,
           action: () => {
             setActiveTab(t.id);
-            setIsOpen(false);
+            onClose();
           }
         });
       }
@@ -230,7 +195,7 @@ export function QuickSwitcher() {
         icon: '📢',
         action: () => {
           openProWorkspace();
-          setIsOpen(false);
+          onClose();
         }
       },
       {
@@ -241,8 +206,8 @@ export function QuickSwitcher() {
         badge: 'Privacy',
         icon: '🛡️',
         action: () => {
-          toggleShield(true);
-          setIsOpen(false);
+          togglePrivacyShield(true);
+          onClose();
         }
       },
       {
@@ -254,7 +219,7 @@ export function QuickSwitcher() {
         icon: '⚙️',
         action: () => {
           openSettings();
-          setIsOpen(false);
+          onClose();
         }
       },
       {
@@ -266,7 +231,7 @@ export function QuickSwitcher() {
         icon: '💡',
         action: () => {
           window.open(PROTEXT_FEEDBACK_URL, '_blank');
-          setIsOpen(false);
+          onClose();
         }
       }
     ];
@@ -278,7 +243,7 @@ export function QuickSwitcher() {
     }
 
     return result;
-  }, [query, domConversations, storedContacts, toggleShield]);
+  }, [query, domConversations, storedContacts, onClose]);
 
   // Adjust selection if items length changes
   useEffect(() => {
@@ -309,11 +274,9 @@ export function QuickSwitcher() {
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      setIsOpen(false);
+      onClose();
     }
   };
-
-  if (!enabled || !isOpen) return null;
 
   return (
     <div
@@ -321,7 +284,7 @@ export function QuickSwitcher() {
       className="fixed inset-0 z-[2147483647] pointer-events-auto flex items-start justify-center pt-20 bg-black/60 backdrop-blur-xs font-sans text-gray-100 animate-in fade-in duration-100"
       onKeyDown={e => e.stopPropagation()}
       onClick={e => {
-        if (e.target === e.currentTarget) setIsOpen(false);
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className={`w-[560px] max-w-[94vw] rounded-2xl shadow-2xl border overflow-hidden flex flex-col max-h-[75vh] transition-all ${
@@ -440,4 +403,36 @@ export function QuickSwitcher() {
       </div>
     </div>
   );
+}
+
+export function QuickSwitcher() {
+  const enabled = useFeature('quickSwitcher');
+  const [isOpen, setIsOpen] = useState(false);
+
+  // Global Ctrl + K / Cmd + K listener
+  useEffect(() => {
+    if (!enabled) {
+      setIsOpen(false);
+      return;
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl + K or Cmd + K (or Ctrl + /)
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK' || e.key === '/')) {
+        e.preventDefault();
+        setIsOpen(prev => !prev);
+      } else if (e.key === 'Escape' && isOpen) {
+        e.preventDefault();
+        setIsOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [enabled, isOpen]);
+
+  const handleClose = useRef(() => setIsOpen(false)).current;
+
+  if (!enabled || !isOpen) return null;
+  return <QuickSwitcherModal onClose={handleClose} />;
 }

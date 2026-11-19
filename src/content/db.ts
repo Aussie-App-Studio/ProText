@@ -327,18 +327,18 @@ function loadAllSettingsOnce(): Promise<Map<string, unknown>> {
   return (settingsMapPromise ??= (async () => {
     const map = new Map<string, unknown>();
 
-    // 1. Load IndexedDB settings first as baseline
+    // 1. Load IndexedDB settings first as baseline in a single readonly cursor transaction
     try {
       const db = await getDB();
-      const keys = await db.getAllKeys('settings');
-      await Promise.all(
-        keys.map(async k => {
-          const val = await db.get('settings', k);
-          if (val !== undefined) {
-            map.set(String(k), val);
-          }
-        })
-      );
+      const tx = db.transaction('settings', 'readonly');
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        if (cursor.value !== undefined) {
+          map.set(String(cursor.key), cursor.value);
+        }
+        cursor = await cursor.continue();
+      }
+      await tx.done;
     } catch {}
 
     // 2. Overlay chrome.storage.local settings (authoritative for cross-tab sync)
@@ -382,6 +382,8 @@ export async function setSetting(key: string, value: unknown) {
   } catch {}
 }
 
+const MAX_CACHED_THREADS = 80;
+
 // Thread history caching (for Quick Peek)
 export async function saveThreadHistory(conversationId: string, name: string, messages: CachedMessage[]) {
   if (!conversationId) return;
@@ -392,6 +394,20 @@ export async function saveThreadHistory(conversationId: string, name: string, me
     updatedAt: Date.now(),
     messages: messages.slice(-20)
   });
+
+  const total = await db.count('threads');
+  if (total > MAX_CACHED_THREADS) {
+    const tx = db.transaction('threads', 'readwrite');
+    const all = await tx.store.getAll();
+    if (all.length > MAX_CACHED_THREADS) {
+      all.sort((a, b) => a.updatedAt - b.updatedAt);
+      const excess = all.length - MAX_CACHED_THREADS;
+      for (let i = 0; i < excess; i++) {
+        void tx.store.delete(all[i].conversationId);
+      }
+    }
+    await tx.done;
+  }
 }
 
 export async function getThreadHistory(conversationId: string): Promise<CachedThread | undefined> {
@@ -735,7 +751,6 @@ export async function saveScheduledMessage(msg: ScheduledMessage): Promise<Sched
         list.push(msg);
       }
       await chrome.storage.local.set({ [SCHEDULED_STORAGE_KEY]: list });
-      notifyAlarmSync();
     } catch (e: any) {
       if (!e?.message?.includes('Extension context invalidated')) {
         console.warn('[ProText] chrome.storage.local write failed:', e);
@@ -762,7 +777,6 @@ export async function deleteScheduledMessage(id: string): Promise<void> {
       const list: ScheduledMessage[] = Array.isArray(data[SCHEDULED_STORAGE_KEY]) ? data[SCHEDULED_STORAGE_KEY] : [];
       const filtered = list.filter(m => m.id !== id);
       await chrome.storage.local.set({ [SCHEDULED_STORAGE_KEY]: filtered });
-      notifyAlarmSync();
     } catch (e: any) {
       if (!e?.message?.includes('Extension context invalidated')) {
         console.warn('[ProText] chrome.storage.local delete failed:', e);
@@ -783,25 +797,30 @@ export async function importStoredContacts(
   newContacts: Array<{ name: string; phone: string; email?: string; source?: string }>
 ): Promise<number> {
   const db = await getDB();
+  const tx = db.transaction('contacts', 'readwrite');
+  const now = Date.now();
   let count = 0;
   for (const c of newContacts) {
     const phoneKey = toPhoneKey(c.phone);
-    if (!phoneKey || !c.name.trim()) continue;
-    const existing = await db.get('contacts', phoneKey);
-    const firstName = c.name.split(/\s+/)[0] || '';
-    const lastName = c.name.split(/\s+/).slice(1).join(' ');
-    await db.put('contacts', {
+    const trimmedName = c.name.trim();
+    if (!phoneKey || !trimmedName) continue;
+    const existing = await tx.store.get(phoneKey);
+    const parts = trimmedName.split(/\s+/);
+    const firstName = parts[0] || '';
+    const lastName = parts.slice(1).join(' ');
+    await tx.store.put({
       phoneKey,
       phone: c.phone,
-      name: c.name.trim(),
+      name: trimmedName,
       firstName: firstName || existing?.firstName,
       lastName: lastName || existing?.lastName,
       email: c.email || existing?.email,
       source: (c.source as any) || existing?.source || 'planning-center',
-      updatedAt: Date.now()
+      updatedAt: now
     });
     count++;
   }
+  await tx.done;
   return count;
 }
 
@@ -868,48 +887,65 @@ export async function importAllData(backup: MessagesPlusBackup): Promise<{
   const db = await getDB();
   const counts: Record<string, number> = {};
 
-  if (backup.data.settings && Array.isArray(backup.data.settings)) {
+  if (backup.data.settings && Array.isArray(backup.data.settings) && backup.data.settings.length > 0) {
+    const storageBatch: Record<string, unknown> = {};
+    const tx = db.transaction('settings', 'readwrite');
     for (const item of backup.data.settings) {
-      await setSetting(String(item.key), item.value);
+      const k = String(item.key);
+      storageBatch[`setting_${k}`] = item.value;
+      void tx.store.put(item.value, k);
+    }
+    await tx.done;
+    if (settingsMapPromise) {
+      void settingsMapPromise.then(m => {
+        for (const item of backup.data.settings!) {
+          m.set(String(item.key), item.value);
+        }
+      });
+    }
+    if (isExtensionContextValid() && chrome.storage?.local) {
+      try {
+        await chrome.storage.local.set(storageBatch);
+      } catch {}
     }
     counts.settings = backup.data.settings.length;
   }
-  if (backup.data.aliases && Array.isArray(backup.data.aliases)) {
-    for (const a of backup.data.aliases) await db.put('aliases', a);
-    counts.aliases = backup.data.aliases.length;
-  }
-  if (backup.data.notes && Array.isArray(backup.data.notes)) {
-    for (const n of backup.data.notes) await db.put('notes', n);
-    counts.notes = backup.data.notes.length;
-  }
-  if (backup.data.followUps && Array.isArray(backup.data.followUps)) {
-    for (const f of backup.data.followUps) await db.put('followUps', f);
-    counts.followUps = backup.data.followUps.length;
-  }
-  if (backup.data.bookmarks && Array.isArray(backup.data.bookmarks)) {
-    for (const b of backup.data.bookmarks) await db.put('bookmarks', b);
-    counts.bookmarks = backup.data.bookmarks.length;
-  }
-  if (backup.data.templates && Array.isArray(backup.data.templates)) {
-    for (const t of backup.data.templates) await db.put('templates', t);
-    counts.templates = backup.data.templates.length;
-  }
-  if (backup.data.contactGroups && Array.isArray(backup.data.contactGroups)) {
-    for (const g of backup.data.contactGroups) await db.put('contactGroups', g);
-    counts.contactGroups = backup.data.contactGroups.length;
-  }
-  if (backup.data.smartTabs && Array.isArray(backup.data.smartTabs)) {
-    for (const st of backup.data.smartTabs) await db.put('smartTabs', st);
-    counts.smartTabs = backup.data.smartTabs.length;
-  }
-  if (backup.data.autoRules && Array.isArray(backup.data.autoRules)) {
-    for (const ar of backup.data.autoRules) await db.put('autoRules', ar);
-    counts.autoRules = backup.data.autoRules.length;
-  }
-  if (backup.data.contacts && Array.isArray(backup.data.contacts)) {
-    for (const c of backup.data.contacts) await db.put('contacts', c);
-    counts.contacts = backup.data.contacts.length;
-  }
+
+  const putAll = async <
+    S extends
+      | 'aliases'
+      | 'notes'
+      | 'followUps'
+      | 'bookmarks'
+      | 'templates'
+      | 'contactGroups'
+      | 'smartTabs'
+      | 'autoRules'
+      | 'contacts'
+  >(
+    storeName: S,
+    items: MPSchema[S]['value'][] | undefined
+  ) => {
+    if (!items || !Array.isArray(items)) return;
+    if (items.length > 0) {
+      const tx = db.transaction(storeName, 'readwrite');
+      for (const item of items) {
+        void tx.store.put(item);
+      }
+      await tx.done;
+    }
+    counts[storeName] = items.length;
+  };
+
+  await putAll('aliases', backup.data.aliases);
+  await putAll('notes', backup.data.notes);
+  await putAll('followUps', backup.data.followUps);
+  await putAll('bookmarks', backup.data.bookmarks);
+  await putAll('templates', backup.data.templates);
+  await putAll('contactGroups', backup.data.contactGroups);
+  await putAll('smartTabs', backup.data.smartTabs);
+  await putAll('autoRules', backup.data.autoRules);
+  await putAll('contacts', backup.data.contacts);
 
   return { counts };
 }
