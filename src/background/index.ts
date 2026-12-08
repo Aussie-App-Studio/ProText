@@ -1,5 +1,14 @@
 // ProText Background Service Worker
 // Fully compatible with Google Chrome, Microsoft Edge, Brave, and Chromium browsers.
+import {
+  enqueuePhoneLookups,
+  dismissPhoneSuggestion,
+  clearPhoneSuggestionCache
+} from './phoneLookup';
+import type {
+  LookupEnqueueMessage,
+  LookupDismissMessage
+} from '../shared/phoneLookupTypes';
 
 const SCHEDULED_STORAGE_KEY = 'scheduled_messages';
 
@@ -141,6 +150,22 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'SCHEDULE_SYNC_ALARMS') {
       void syncAlarmsFromStorage().then(() => sendResponse?.({ ok: true }));
+      return true;
+    }
+    if (message?.type === 'PROTEXT_ENQUEUE_PHONE_LOOKUPS') {
+      const req = message as LookupEnqueueMessage;
+      void enqueuePhoneLookups(req.items || [], req.countryPref || 'auto').then(() =>
+        sendResponse?.({ ok: true })
+      );
+      return true;
+    }
+    if (message?.type === 'PROTEXT_DISMISS_PHONE_SUGGESTION') {
+      const req = message as LookupDismissMessage;
+      void dismissPhoneSuggestion(req.cacheKey).then(() => sendResponse?.({ ok: true }));
+      return true;
+    }
+    if (message?.type === 'PROTEXT_CLEAR_PHONE_SUGGESTION_CACHE') {
+      void clearPhoneSuggestionCache().then(() => sendResponse?.({ ok: true }));
       return true;
     }
   });

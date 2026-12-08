@@ -10,6 +10,18 @@ import {
 } from '../db';
 import { looksLikePhone } from '../pro/parser';
 import { EditIcon, ContactsIcon } from '../ui/MaterialIcons';
+import { useFeature, useLookupCountry } from '../settings/store';
+import { useThemeMode } from './ThemeEngine';
+import { looksLikeRawPhoneOrShortCode } from '../../shared/phoneNormalize';
+import { formatSuggestionSourceLabel } from '../../shared/phoneLookupTypes';
+import {
+  usePhoneSuggestions,
+  getSuggestionForPhone,
+  requestPhoneLookups,
+  dismissPhoneSuggestion,
+  saveLocalSuggestion
+} from './phoneSuggestionsStore';
+import { mineNameFromOpenThread } from './threadNameMiner';
 
 // Reactive in-memory contacts directory cache
 let contactsCache: Record<string, StoredContact> = {};
@@ -91,6 +103,10 @@ export function openGoogleContactsPrefill(name: string, phone: string, email?: s
 export function HeaderNameEditor() {
   const convId = useActiveConversationId();
   const { lookup, save } = useContactsDirectory();
+  const suggestionsEnabled = useFeature('smartNameSuggestions');
+  const lookupCountry = useLookupCountry();
+  const suggestions = usePhoneSuggestions();
+  const isLight = useThemeMode() === 'light';
   const [isOpen, setIsOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
@@ -99,8 +115,53 @@ export function HeaderNameEditor() {
   // Get current header title text from Google's DOM (target inner h2 so Angular's DOM bindings stay intact)
   const headerEl = document.querySelector(`${SEL.headerTitle} h2`) || document.querySelector(SEL.headerTitle);
   const currentTitle = headerEl?.getAttribute('data-mp-original-name') || headerEl?.textContent?.trim() || '';
-  const isPhone = looksLikePhone(currentTitle);
+  const isPhone = looksLikePhone(currentTitle) || looksLikeRawPhoneOrShortCode(currentTitle);
   const matchedContact = isPhone ? lookup(currentTitle) : undefined;
+  const activeSuggestion =
+    suggestionsEnabled && isPhone && !matchedContact
+      ? getSuggestionForPhone(suggestions, currentTitle, lookupCountry)
+      : null;
+
+  // Prioritize background lookup for the currently open unsaved conversation
+  useEffect(() => {
+    if (!suggestionsEnabled || !convId || !isPhone || matchedContact) return;
+    if (!looksLikeRawPhoneOrShortCode(currentTitle)) return;
+    requestPhoneLookups([{ rawPhone: currentTitle, priority: 'high' }], lookupCountry);
+  }, [suggestionsEnabled, convId, isPhone, matchedContact, currentTitle, lookupCountry]);
+
+  // Low-priority, idle-time local in-thread name mining (zero network, never blocks UI)
+  useEffect(() => {
+    if (!suggestionsEnabled || !convId || !isPhone || matchedContact || activeSuggestion) return;
+    if (!looksLikeRawPhoneOrShortCode(currentTitle)) return;
+
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const timer = window.setTimeout(() => {
+      const runScan = () => {
+        const mined = mineNameFromOpenThread(30);
+        if (mined) {
+          saveLocalSuggestion(currentTitle, lookupCountry, mined, 'chat');
+        }
+      };
+
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(runScan, { timeout: 4000 });
+      } else {
+        runScan();
+      }
+    }, 1500);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+    };
+  }, [suggestionsEnabled, convId, isPhone, matchedContact, activeSuggestion, currentTitle, lookupCountry]);
 
   // Synchronize header text with contact name if known
   useEffect(() => {
@@ -125,11 +186,14 @@ export function HeaderNameEditor() {
     if (matchedContact) {
       setNameInput(matchedContact.name);
       setEmailInput(matchedContact.email || '');
+    } else if (activeSuggestion?.name) {
+      setNameInput(activeSuggestion.name);
+      setEmailInput('');
     } else {
       setNameInput('');
       setEmailInput('');
     }
-  }, [matchedContact]);
+  }, [matchedContact, activeSuggestion?.name]);
 
   // Close popover on outside click
   useEffect(() => {
@@ -170,8 +234,61 @@ export function HeaderNameEditor() {
     setIsOpen(false);
   };
 
+  const handleAcceptSuggestion = async () => {
+    if (!activeSuggestion?.name) return;
+    await save({
+      phone: phoneToSave,
+      name: activeSuggestion.name
+    });
+  };
+
+  const handleDismissSuggestion = () => {
+    if (!activeSuggestion?.cacheKey) return;
+    dismissPhoneSuggestion(activeSuggestion.cacheKey);
+  };
+
   return (
-    <div className="relative inline-flex items-center font-sans" ref={popoverRef}>
+    <div className="relative inline-flex items-center gap-1 font-sans" ref={popoverRef}>
+      {/* Smart Name Suggestion Pill (when no manual contact is saved yet) */}
+      {activeSuggestion?.name && !matchedContact && (
+        <div
+          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] max-w-[240px] ${
+            isLight
+              ? 'border-emerald-600/30 bg-emerald-50 text-emerald-800'
+              : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+          }`}
+          title={`Suggested via ${formatSuggestionSourceLabel(activeSuggestion.source)}${activeSuggestion.category ? ` · ${activeSuggestion.category}` : ''}`}
+        >
+          <span className="truncate font-medium">~ {activeSuggestion.name}</span>
+          <button
+            type="button"
+            onClick={() => void handleAcceptSuggestion()}
+            className={`cursor-pointer rounded-full px-1 transition-colors font-bold ${
+              isLight
+                ? 'text-emerald-700 hover:bg-emerald-200/70'
+                : 'text-emerald-300 hover:bg-emerald-500/25 hover:text-white'
+            }`}
+            title={`Save "${activeSuggestion.name}" for ${phoneToSave}`}
+            aria-label="Accept suggested name"
+          >
+            ✓
+          </button>
+          <button
+            type="button"
+            onClick={handleDismissSuggestion}
+            className={`cursor-pointer rounded-full px-1 transition-colors ${
+              isLight
+                ? 'text-gray-500 hover:bg-black/10 hover:text-gray-800'
+                : 'text-gray-400 hover:bg-white/10 hover:text-white'
+            }`}
+            title="Dismiss suggestion"
+            aria-label="Dismiss suggested name"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Compact Material Icon Buttons */}
       <div className="flex items-center gap-0.5">
         <button
@@ -280,15 +397,22 @@ export function HeaderNameEditor() {
   );
 }
 
-/** Sidebar enhancer: replaces raw phone numbers with real names in conversation list */
+/** Sidebar enhancer: replaces raw phone numbers with real names or subtle suggested names in conversation list */
 function SidebarNameResolver() {
   const { contacts } = useContactsDirectory();
+  const suggestionsEnabled = useFeature('smartNameSuggestions');
+  const lookupCountry = useLookupCountry();
+  const suggestions = usePhoneSuggestions();
+  const isLight = useThemeMode() === 'light';
 
   useEffect(() => {
     const hasContacts = Object.keys(contacts).length > 0;
 
     const unwatch = watchSidebar((sidebar, items) => {
-      if (!hasContacts && !sidebar.querySelector('[data-mp-original-phone]')) return;
+      if (!hasContacts && !suggestionsEnabled && !sidebar.querySelector('[data-mp-original-phone]')) return;
+
+      const toEnqueue: Array<{ rawPhone: string; priority: 'normal' }> = [];
+
       items.forEach(item => {
         const nameSpan = item.querySelector<HTMLElement>('[data-e2e-conversation-name]');
         if (!nameSpan) return;
@@ -299,12 +423,17 @@ function SidebarNameResolver() {
         // Check if currently displaying a phone number or previously identified
         const textToCheck = originalPhone || currentText;
 
-        if (looksLikePhone(textToCheck)) {
+        const isManualCandidate = looksLikePhone(textToCheck);
+        const isRawCandidate = looksLikeRawPhoneOrShortCode(textToCheck);
+
+        if (isManualCandidate || isRawCandidate) {
           const contact = lookupContactInMap(contacts, textToCheck);
           if (contact) {
             if (!originalPhone) {
               nameSpan.setAttribute('data-mp-original-phone', currentText);
             }
+            nameSpan.removeAttribute('data-mp-suggested');
+            nameSpan.style.fontStyle = '';
             if (nameSpan.textContent !== contact.name) {
               nameSpan.textContent = contact.name;
             }
@@ -321,14 +450,53 @@ function SidebarNameResolver() {
             if (subPhone.textContent !== textToCheck) {
               subPhone.textContent = textToCheck;
             }
+          } else if (suggestionsEnabled && isRawCandidate) {
+            const suggestion = getSuggestionForPhone(suggestions, textToCheck, lookupCountry);
+            if (suggestion?.name) {
+              if (!originalPhone) {
+                nameSpan.setAttribute('data-mp-original-phone', currentText);
+              }
+              nameSpan.setAttribute('data-mp-suggested', '1');
+              const suggestedDisplay = `~ ${suggestion.name}`;
+              if (nameSpan.textContent !== suggestedDisplay) {
+                nameSpan.textContent = suggestedDisplay;
+              }
+
+              let subPhone = item.querySelector<HTMLElement>('.mp-contact-subphone');
+              if (!subPhone) {
+                subPhone = document.createElement('span');
+                subPhone.className = 'mp-contact-subphone';
+                subPhone.style.cssText =
+                  'display: block; font-size: 10px; color: #9ca3af; font-family: monospace; font-weight: normal; line-height: 1.2;';
+                nameSpan.after(subPhone);
+              }
+              const subText = `${textToCheck} · ${formatSuggestionSourceLabel(suggestion.source)}`;
+              if (subPhone.textContent !== subText) {
+                subPhone.textContent = subText;
+              }
+            } else {
+              // No suggestion yet — revert if previously showing one, and enqueue for slow background lookup
+              if (originalPhone) {
+                nameSpan.textContent = originalPhone;
+                nameSpan.removeAttribute('data-mp-original-phone');
+                nameSpan.removeAttribute('data-mp-suggested');
+                item.querySelector('.mp-contact-subphone')?.remove();
+              }
+              toEnqueue.push({ rawPhone: textToCheck, priority: 'normal' });
+            }
           } else if (originalPhone) {
-            // Revert if removed
+            // Revert if removed or feature disabled
             nameSpan.textContent = originalPhone;
             nameSpan.removeAttribute('data-mp-original-phone');
+            nameSpan.removeAttribute('data-mp-suggested');
             item.querySelector('.mp-contact-subphone')?.remove();
           }
         }
       });
+
+      if (suggestionsEnabled && toEnqueue.length > 0) {
+        requestPhoneLookups(toEnqueue, lookupCountry);
+      }
     });
 
     return () => {
@@ -337,10 +505,11 @@ function SidebarNameResolver() {
         const orig = el.getAttribute('data-mp-original-phone');
         if (orig) el.textContent = orig;
         el.removeAttribute('data-mp-original-phone');
+        el.removeAttribute('data-mp-suggested');
       });
       document.querySelectorAll('.mp-contact-subphone').forEach(el => el.remove());
     };
-  }, [contacts]);
+  }, [contacts, suggestions, suggestionsEnabled, lookupCountry]);
 
   return null;
 }

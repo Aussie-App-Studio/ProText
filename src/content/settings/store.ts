@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { getSetting, setSetting } from '../db';
+import type { CountryPreference } from '../../shared/phoneNormalize';
 
 export const PROTEXT_FEEDBACK_URL = 'https://forms.gle/Wxa7cr21a7kYGQuM9';
 
@@ -103,6 +104,7 @@ export type FeatureId =
   | 'quickPeek'
   | 'crmAliases'
   | 'crmNotes'
+  | 'smartNameSuggestions'
   | 'proCampaigns'
   | 'sharedMediaDrawer'
   | 'conversationExporter'
@@ -200,6 +202,12 @@ export const FEATURES: readonly FeatureDefinition[] = [
     label: 'Private Notes',
     description: 'A private notepad for any conversation for personal notes, reminders, and details (saved only on this computer).'
   },
+  {
+    id: 'smartNameSuggestions',
+    category: 'contacts',
+    label: 'Smart Name Suggestions (Open Databases)',
+    description: 'Automatically suggests names for unsaved phone numbers and short codes in the background using local chat intros, offline short codes, Wikidata, and OpenStreetMap.'
+  },
 
   // Productivity & Media
   {
@@ -235,6 +243,7 @@ const KEY = 'features';
 const KEY_INTRO = 'hasSeenSettingsIntro';
 const KEY_PILL_VISIBLE = 'mPlusPillVisible';
 export const KEY_UNDO_DELAY = 'undoSendDelaySeconds';
+export const KEY_LOOKUP_COUNTRY = 'phoneLookupCountry';
 export const DEFAULT_UNDO_DELAY = 3;
 export const UNDO_DELAY_PRESETS = [2, 3, 5, 10, 15, 30] as const;
 
@@ -248,6 +257,7 @@ interface State {
   hasSeenSettingsIntro: boolean;
   mPlusPillVisible: boolean;
   undoSendDelay: number;
+  lookupCountry: CountryPreference;
 }
 
 let state: State = {
@@ -258,7 +268,8 @@ let state: State = {
   settingsIntroOpen: false,
   hasSeenSettingsIntro: false,
   mPlusPillVisible: true,
-  undoSendDelay: DEFAULT_UNDO_DELAY
+  undoSendDelay: DEFAULT_UNDO_DELAY,
+  lookupCountry: 'auto'
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => { state = { ...state, ...patch }; listeners.forEach(l => l()); };
@@ -282,8 +293,9 @@ Promise.all([
   getSetting<Flags>(KEY, {}),
   getSetting<boolean>(KEY_INTRO, false),
   getSetting<boolean>(KEY_PILL_VISIBLE, true),
-  getSetting<number>(KEY_UNDO_DELAY, DEFAULT_UNDO_DELAY)
-]).then(([flags, hasSeenIntro, pillVisible, delaySec]) => {
+  getSetting<number>(KEY_UNDO_DELAY, DEFAULT_UNDO_DELAY),
+  getSetting<CountryPreference>(KEY_LOOKUP_COUNTRY, 'auto')
+]).then(([flags, hasSeenIntro, pillVisible, delaySec, lookupCountry]) => {
   const isMpSettings = typeof window !== 'undefined' && window.location.pathname.includes('/settings/messages-plus');
   const validDelay = typeof delaySec === 'number' && delaySec >= 1 && delaySec <= 60 ? delaySec : DEFAULT_UNDO_DELAY;
   set({
@@ -292,6 +304,7 @@ Promise.all([
     hasSeenSettingsIntro: Boolean(hasSeenIntro),
     mPlusPillVisible: pillVisible !== false,
     undoSendDelay: validDelay,
+    lookupCountry: lookupCountry || 'auto',
     fullSettingsOpen: isMpSettings
   });
 });
@@ -318,6 +331,12 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
           set({ undoSendDelay: next });
         }
       }
+      if (changes[`setting_${KEY_LOOKUP_COUNTRY}`]) {
+        const next = changes[`setting_${KEY_LOOKUP_COUNTRY}`].newValue as CountryPreference | undefined;
+        if (next) {
+          set({ lookupCountry: next });
+        }
+      }
     }
   });
 }
@@ -329,6 +348,7 @@ const getSnapshotSettingsIntroOpen = () => state.settingsIntroOpen;
 const getSnapshotPillVisible = () => state.mPlusPillVisible;
 const getSnapshotHasSeenIntro = () => state.hasSeenSettingsIntro;
 const getSnapshotUndoDelay = () => state.undoSendDelay ?? DEFAULT_UNDO_DELAY;
+const getSnapshotLookupCountry = () => state.lookupCountry ?? 'auto';
 
 export const useStore = () => useSyncExternalStore(subscribe, snapshot);
 export const useStoreLoaded = (): boolean => useSyncExternalStore(subscribe, getSnapshotLoaded);
@@ -358,6 +378,16 @@ export async function setUndoSendDelay(seconds: number) {
   const val = Math.max(1, Math.min(60, Math.round(seconds)));
   set({ undoSendDelay: val });
   await setSetting(KEY_UNDO_DELAY, val);
+}
+
+/** Configured default country for normalizing domestic phone numbers during lookups */
+export function useLookupCountry(): CountryPreference {
+  return useSyncExternalStore(subscribe, getSnapshotLookupCountry);
+}
+
+export async function setLookupCountry(pref: CountryPreference) {
+  set({ lookupCountry: pref });
+  await setSetting(KEY_LOOKUP_COUNTRY, pref);
 }
 
 export const openSettings = () => set({ settingsOpen: true, settingsIntroOpen: false, fullSettingsOpen: false });

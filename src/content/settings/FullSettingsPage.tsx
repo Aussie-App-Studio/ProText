@@ -12,9 +12,12 @@ import {
   useStore,
   useUndoSendDelay,
   setUndoSendDelay,
+  useLookupCountry,
+  setLookupCountry,
   UNDO_DELAY_PRESETS,
   PROTEXT_FEEDBACK_URL
 } from './store';
+import { COUNTRY_OPTIONS, detectDefaultCountry, type CountryPreference } from '../../shared/phoneNormalize';
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
 import { ThemeBuilder } from './ThemeBuilder';
 import { useQuickEmojis, EmojiCustomizer } from '../features/QuickEmojiBar';
@@ -58,6 +61,8 @@ function FullSettingsPageInner({ embedded = false }: { embedded?: boolean }) {
   const { flags } = useStore();
   const mPlusPillVisible = useMPlusPillVisible();
   const undoSendDelay = useUndoSendDelay();
+  const lookupCountry = useLookupCountry();
+  const detectedCountry = detectDefaultCountry();
   const { currentTheme, effectiveMode, selectTheme, customThemes, saveCustom, deleteCustom } = useThemeEngine();
   const { emojis, mode } = useQuickEmojis();
 
@@ -651,6 +656,56 @@ function FullSettingsPageInner({ embedded = false }: { embedded?: boolean }) {
                                 {sec}s
                               </button>
                             ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {f.id === 'smartNameSuggestions' && isChecked && (
+                        <div
+                          className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2.5 ${
+                            isLight ? 'border-gray-100' : 'border-white/5'
+                          }`}
+                        >
+                          <div>
+                            <span className={`text-xs font-semibold block ${isLight ? 'text-gray-800' : 'text-gray-200'}`}>
+                              Default Country for Domestic Numbers
+                            </span>
+                            <span className={`text-[11px] ${isLight ? 'text-gray-500' : 'text-gray-400'}`}>
+                              Used when a number has no country code (e.g. US, UK, Australia). Numbers starting with + always use their own country code.
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={lookupCountry}
+                              onChange={e => void setLookupCountry(e.target.value as CountryPreference)}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-hidden ${
+                                isLight
+                                  ? 'border-gray-300 bg-white text-gray-800'
+                                  : 'border-white/15 bg-[#1e1f22] text-gray-200'
+                              }`}
+                            >
+                              {COUNTRY_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.value === 'auto' ? `Auto-detect (${detectedCountry})` : opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  chrome.runtime?.sendMessage?.({ type: 'PROTEXT_CLEAR_PHONE_SUGGESTION_CACHE' });
+                                } catch {}
+                              }}
+                              className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                isLight
+                                  ? 'border-gray-300 bg-gray-50 hover:bg-gray-100 text-gray-700'
+                                  : 'border-white/15 bg-white/5 hover:bg-white/10 text-gray-300'
+                              }`}
+                              title="Clear cached suggestions and re-check numbers"
+                            >
+                              Clear Cache
+                            </button>
                           </div>
                         </div>
                       )}

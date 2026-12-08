@@ -3,10 +3,10 @@
 > **Themes, Smart Folders, Undo Send, and Productivity Power Tools for Google Messages for Web.**
 
 [![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-ProText-blue?logo=googlechrome&logoColor=white)](https://github.com/Aussie-App-Studio/ProText)
-[![Privacy Friendly](https://img.shields.io/badge/Privacy-100%25_Local-emerald?logo=shield&logoColor=white)](PRIVACY.md)
+[![Privacy Friendly](https://img.shields.io/badge/Privacy-Local--First-emerald?logo=shield&logoColor=white)](PRIVACY.md)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-ProText elevates [Google Messages for Web](https://messages.google.com/web) into a modern, feature-packed messaging workspace. Built with a strict **local-first, privacy-by-design** architecture, ProText runs entirely in your browser with **zero external servers, zero telemetry, and zero ads**.
+ProText elevates [Google Messages for Web](https://messages.google.com/web) into a modern, feature-packed messaging workspace. Built with a **local-first, privacy-by-design** architecture, ProText keeps your messages, notes, and contacts in your browser with **zero developer servers, zero telemetry, and zero ads**.
 
 ---
 
@@ -27,7 +27,8 @@ ProText elevates [Google Messages for Web](https://messages.google.com/web) into
 - Visual countdown bar with an instant **Undo** button (or press `Esc` / `Ctrl+Z`).
 - Strict recipient guard ensures messages are never dispatched to the wrong contact.
 
-### 👤 Contact CRM Notes & Aliases
+### 👤 Contact CRM Notes, Aliases & Smart Name Suggestions
+- **Smart Name Suggestions:** Automatically suggests names for unsaved phone numbers and SMS short codes in the background using local in-thread intro detection (*"Hi, this is Sarah"*), an offline short-code dictionary (US, UK, Australia), and polite background lookups against Wikidata and OpenStreetMap—with one-click **✓ Accept** or **✕ Dismiss**.
 - Add private pastoral or client notes to any conversation.
 - Set custom contact nicknames or business roles without altering your Google Contacts.
 - Flag contacts for urgent follow-up.
@@ -47,11 +48,11 @@ ProText elevates [Google Messages for Web](https://messages.google.com/web) into
 
 ---
 
-## 🔒 100% Private & Local-First
+## 🔒 Private & Local-First
 
-- **Zero Remote Servers:** All themes, folders, notes, and settings are saved locally in your browser's `IndexedDB`.
+- **Zero Developer Servers:** All themes, folders, notes, saved contacts, and settings are saved locally in your browser (`IndexedDB` / `chrome.storage.local`).
 - **Zero Telemetry or Trackers:** No analytics, tracking pixels, or third-party cookies.
-- **Minimum Permissions:** Requests only `storage` permission—no network access to external domains.
+- **Transparent Permissions:** Uses `storage`, `alarms`, and `notifications` for local persistence and Schedule Send, plus optional background queries to public open-data directories (`query.wikidata.org`, `overpass-api.de`) for Smart Name Suggestions (can be disabled anytime in Settings).
 - Read our full [Privacy Policy](PRIVACY.md).
 
 ---

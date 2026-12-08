@@ -21,9 +21,12 @@ import {
   useStore,
   useUndoSendDelay,
   setUndoSendDelay,
+  useLookupCountry,
+  setLookupCountry,
   UNDO_DELAY_PRESETS,
   PROTEXT_FEEDBACK_URL
 } from './store';
+import { COUNTRY_OPTIONS, detectDefaultCountry, type CountryPreference } from '../../shared/phoneNormalize';
 import { BUILTIN_THEMES, useThemeEngine, type CustomTheme } from '../features/ThemeEngine';
 import { ThemeBuilder } from './ThemeBuilder';
 import { useQuickEmojis, EmojiCustomizer } from '../features/QuickEmojiBar';
@@ -350,6 +353,8 @@ function SettingsModalInner() {
   const { flags } = useStore();
   const mPlusPillVisible = useMPlusPillVisible();
   const undoSendDelay = useUndoSendDelay();
+  const lookupCountry = useLookupCountry();
+  const detectedCountry = detectDefaultCountry();
   const { currentTheme, customThemes, effectiveMode, selectTheme, saveCustom, deleteCustom } = useThemeEngine();
   const isLight = effectiveMode === 'light';
   const { emojis, mode } = useQuickEmojis();
@@ -802,6 +807,29 @@ function SettingsModalInner() {
                                       </button>
                                     ))}
                                   </div>
+                                </div>
+                              )}
+
+                              {f.id === 'smartNameSuggestions' && isChecked && (
+                                <div className="mt-2.5 pt-2 border-t border-inherit flex flex-wrap items-center justify-between gap-2">
+                                  <span className={`text-[11px] font-medium ${isLight ? 'text-gray-600' : 'text-gray-300'}`}>
+                                    Default country:
+                                  </span>
+                                  <select
+                                    value={lookupCountry}
+                                    onChange={e => void setLookupCountry(e.target.value as CountryPreference)}
+                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium outline-hidden ${
+                                      isLight
+                                        ? 'border-gray-300 bg-white text-gray-800'
+                                        : 'border-white/15 bg-gray-900 text-gray-200'
+                                    }`}
+                                  >
+                                    {COUNTRY_OPTIONS.map(opt => (
+                                      <option key={opt.value} value={opt.value}>
+                                        {opt.value === 'auto' ? `Auto (${detectedCountry})` : opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
                               )}
                             </li>

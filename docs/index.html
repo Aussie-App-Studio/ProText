@@ -133,21 +133,21 @@
       <h1>ProText for Google Messages™</h1>
       <div class="meta">
         <strong>Developer:</strong> Aussie App Studio &bull; 
-        <strong>Effective Date:</strong> November 2, 2026 &bull; 
+        <strong>Effective Date:</strong> December 8, 2026 &bull; 
         <a href="https://github.com/Aussie-App-Studio/ProText" target="_blank">GitHub Repository</a>
       </div>
     </header>
 
     <div class="highlight-box">
-      <strong>Core Commitment:</strong> ProText is 100% local-first and private by design. Your messages, contacts, notes, and preferences are stored exclusively on your device in your browser's local database. We operate <strong>zero external tracking or collection servers</strong>.
+      <strong>Core Commitment:</strong> ProText is local-first and private by design. Your messages, saved contacts, notes, and preferences are stored exclusively on your device in your browser's local database. We operate <strong>zero developer servers, zero analytics, and zero trackers</strong>.
     </div>
 
-    <h2>1. Data Collection & Transmission</h2>
-    <p>ProText does <strong>not</strong> collect, transmit, share, or sell any personal data:</p>
+    <h2>1. Data Collection &amp; Transmission</h2>
+    <p>ProText does <strong>not</strong> collect, sell, or monetize your personal data:</p>
     <ul>
-      <li><strong>No Remote Servers:</strong> ProText has no analytics servers, cloud databases, or tracking endpoints. Zero packets containing your communications leave your machine.</li>
-      <li><strong>No Telemetry or Analytics:</strong> We do not track pageviews, user actions, conversation counts, or messaging frequency.</li>
-      <li><strong>No Advertising:</strong> ProText is 100% ad-free and contains no affiliate trackers or monetized data brokers.</li>
+      <li><strong>No Developer Servers:</strong> ProText has no developer-operated cloud database, analytics servers, or tracking endpoints. Your message text, saved contacts, notes, and themes never leave your browser.</li>
+      <li><strong>Optional Open-Directory Lookups (Smart Name Suggestions):</strong> When <em>Smart Name Suggestions</em> is enabled (can be toggled off anytime in ProText Settings), unsaved phone numbers may be queried from the background service worker against two public open-data directories—<strong>Wikidata</strong> (<code>query.wikidata.org</code>) and <strong>OpenStreetMap</strong> (<code>overpass-api.de</code>)—to suggest public business or organization names. Only the normalized phone number is queried; message contents, saved contacts, and user identity are never sent. Results are cached locally in your browser.</li>
+      <li><strong>No Telemetry or Advertising:</strong> We do not track pageviews, user actions, conversation counts, or messaging frequency, and ProText is 100% ad-free.</li>
     </ul>
 
     <h2>2. Data Stored Locally on Your Device</h2>
@@ -177,8 +177,13 @@
           <td>Browser IndexedDB</td>
         </tr>
         <tr>
+          <td><strong>Smart Name Suggestions Cache</strong></td>
+          <td>Cached suggested names (from local chat intros, offline short codes, Wikidata, or OpenStreetMap) and dismissed flags</td>
+          <td>Chrome Local Storage</td>
+        </tr>
+        <tr>
           <td><strong>Undo Send Buffer</strong></td>
-          <td>3-second dispatch cancellation buffer</td>
+          <td>Customizable dispatch cancellation buffer</td>
           <td>Temporary RAM only</td>
         </tr>
       </tbody>
@@ -187,8 +192,10 @@
     <h2>3. Chrome Extension Permissions</h2>
     <p>ProText adheres strictly to Google's <em>Minimum Permissions Policy</em>:</p>
     <ul>
-      <li><code>storage</code>: Used to preserve your local themes, notes, and feature toggles between browser sessions.</li>
-      <li><code>https://messages.google.com/web/*</code>: Required to display the ProText toolbar, theme overlay, and message safeguards inside Google Messages. ProText cannot access or interact with any other website.</li>
+      <li><code>storage</code>: Used to preserve your local themes, notes, cached name suggestions, scheduled messages, and feature toggles between browser sessions.</li>
+      <li><code>alarms</code> &amp; <code>notifications</code>: Used solely for the <em>Schedule Send</em> feature to trigger scheduled messages on time and notify you if your Google Messages tab is closed.</li>
+      <li><code>https://messages.google.com/web/*</code>: Required to display the ProText toolbar, theme overlay, smart name suggestions, and message safeguards inside Google Messages for Web.</li>
+      <li><code>https://query.wikidata.org/*</code> &amp; <code>https://overpass-api.de/*</code>: Used solely by the optional <em>Smart Name Suggestions</em> background lookup to query public business/organization names for unsaved phone numbers from Wikidata and OpenStreetMap. Can be disabled anytime in ProText Settings.</li>
     </ul>
 
     <h2>4. Data Ownership & Deletion</h2>
